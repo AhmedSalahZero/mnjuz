@@ -82,7 +82,8 @@ class TikTokDriver implements ChannelDriver, \App\Services\Messaging\Contracts\R
             replyTo: true,
             mediaLimits: ['image' => self::MAX_IMAGE_BYTES],
             imageMimeTypes: ['image/jpeg', 'image/png'],
-            campaigns: true,
+            // لا حملات جديدة (CampaignChannels::creatable)؛ القائمة تكمل إرسالها.
+            campaigns: false,
         );
     }
 

@@ -67,6 +67,11 @@ class FlowValidator
                     $this->validateList($id, $fields);
                     break;
 
+                // طلب الموقع: متنٌ مطلوب بحدّ واتساب للرسالة التفاعلية (1024).
+                case 'location_request':
+                    $this->validateBody($id, $type, $fields);
+                    break;
+
                 case 'action':
                     $this->validateAction($id, is_array($node['data'] ?? null) ? $node['data'] : []);
                     break;

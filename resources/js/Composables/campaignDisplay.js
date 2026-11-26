@@ -87,3 +87,23 @@ export const parseTemplateMetadata = (raw) => {
         return {}
     }
 }
+
+/**
+ * من تذهب إليه الحملة، لعرض «المستلمون» في صفحتها.
+ *
+ * PDO يُرجع contact_group_id رقماً، فالمقارنة القديمة بالنصّ '0' كانت
+ * تُظهر حملات «الكل» فارغة. وحملة «جهات اتصال محددة» تحمل -1 لا 0.
+ *
+ * @returns {{kind: 'all'}|{kind: 'group', name: string}|{kind: 'contacts', count: number}}
+ */
+export const campaignRecipients = (campaign) => {
+    if (campaign?.audience === 'contacts') {
+        return { kind: 'contacts', count: Number(campaign.selected_contacts_count) || 0 }
+    }
+
+    if (campaign && Number(campaign.contact_group_id) === 0) {
+        return { kind: 'all' }
+    }
+
+    return { kind: 'group', name: campaign?.contact_group?.name || '' }
+}

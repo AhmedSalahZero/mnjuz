@@ -6,11 +6,12 @@ use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Exceptions\HttpResponseException;
 
 /**
- * إنشاء حملة من تطبيق الجوال — قواعد الويب نفسها حرفاً بحرف.
+ * إنشاء حملة من تطبيق الجوال — قواعد الويب نفسها.
  *
  * يرث StoreCampaign كي لا تتفرّق القواعد: كل إصلاح في تحقّق الحملة (ترويسة
- * الفيديو، الجمهور الفارغ، الملف السابق) يصل التطبيق تلقائياً. الفرقان:
- * المنشأة من التوكن لا من الجلسة، وشكل الخطأ هو شكل نقاط التطبيق (400).
+ * الفيديو، الجمهور الفارغ، الملف السابق، رسالة تيليجرام والبريد) يصل التطبيق
+ * تلقائياً. الفروق: المنشأة من التوكن لا من الجلسة، وشكل الخطأ هو شكل نقاط
+ * التطبيق (400)، وحقول القالب نصوصٌ يتحقّق منها كما يرسلها التطبيق.
  */
 class MobileStoreCampaign extends StoreCampaign
 {
@@ -21,6 +22,8 @@ class MobileStoreCampaign extends StoreCampaign
      */
     protected function prepareForValidation(): void
     {
+        parent::prepareForValidation();
+
         $header = $this->input('header');
 
         $this->merge([
@@ -37,8 +40,14 @@ class MobileStoreCampaign extends StoreCampaign
     {
         $rules = parent::rules();
         $rules['name'] = array_merge((array) $rules['name'], ['string', 'max:128']);
-        $rules['template'] = 'required|string';
-        $rules['contacts'] = 'required|string';
+        // القالب لواتساب وحدها؛ تيليجرام والبريد برسالة حرّة (messageRules).
+        if ($this->campaignChannel() === \App\Services\Messaging\Channel::WHATSAPP) {
+            $rules['template'] = 'required|string';
+        }
+        // «جهات اتصال محددة» تُرسل contact_uuids بدل المجموعة.
+        if (!$this->targetsSelectedContacts()) {
+            $rules['contacts'] = 'required|string';
+        }
 
         if (!$this->boolean('skip_schedule')) {
             $rules['time'] = 'required|date_format:Y-m-d H:i';
@@ -50,6 +59,12 @@ class MobileStoreCampaign extends StoreCampaign
     protected function organizationId(): int
     {
         return (int) ($this->user()?->current_mobile_organization_id ?? 0);
+    }
+
+    /** قناة الحملة كما يقرؤها التحقّق — يسأل عنها المتحكّم أيضاً (فحص الدوّار لواتساب). */
+    public function campaignChannel(): string
+    {
+        return parent::campaignChannel();
     }
 
     protected function failedValidation(Validator $validator): void

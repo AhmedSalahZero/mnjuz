@@ -151,20 +151,9 @@ trait TemplateTrait{
         return $buttonComponent;
     }
 
+    /** الأساسية وحقول المنشأة المخصّصة («field:<الاسم>»): TemplateDynamicFields. */
     function getParameters($contact, $parameter){
-        if($parameter === 'first name'){
-            return $contact->first_name;
-        } else if($parameter === 'last name'){
-            return $contact->last_name;
-        } else if($parameter === 'name'){
-            return $contact->first_name . ' ' . $contact->last_name;
-        } else if($parameter === 'email'){
-            return $contact->email;
-        } else if($parameter === 'phone'){
-            return $contact->phone;
-        }
-
-        return null;
+        return \App\Services\TemplateDynamicFields::resolve($contact, (string) ($parameter ?? ''));
     }
 
     private function resolveTemplateTextValue($contact, $parameter): string

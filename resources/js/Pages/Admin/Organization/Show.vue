@@ -37,6 +37,10 @@
                 <div @click="changeTab('organization')" class="cursor-pointer px-2 py-2" :class="tab === 'organization' ? 'bg-white' : ''">{{ $t('User details') }}</div>
                 <div @click="changeTab('team')" class="cursor-pointer px-2 py-2" :class="tab === 'team' ? 'bg-white' : ''">{{ $t('Team') }}</div>
                 <div @click="changeTab('billing')" class="cursor-pointer px-2 py-2" :class="tab === 'billing' ? 'bg-white' : ''">{{ $t('Billing history') }}</div>
+                <div @click="changeTab('usage')" class="cursor-pointer px-2 py-2" :class="tab === 'usage' ? 'bg-white' : ''">{{ $t('Plan usage') }}</div>
+            </div>
+            <div v-if="props.organization && tab === 'usage'" class="pt-5">
+                <PlanUsageCard :usage="props.usage" />
             </div>
             <div v-if="props.organization && tab === 'team'" class="pt-5">
                 <UserTable :rows="props.users" :filters="props.filters" :type="'user'" :showRole="true" :showDeleteBtn="false"/>
@@ -158,6 +162,7 @@
     import FormSelect from '@/Components/FormSelect.vue';
     import BillingTable from '@/Components/Tables/BillingTable.vue';
     import Modal from '@/Components/Modal.vue';
+    import PlanUsageCard from '@/Components/PlanUsageCard.vue';
     import UserTable from '@/Components/Tables/UserTable.vue';
     import { useTrans } from '@/Composables/useTrans';
 
@@ -176,6 +181,7 @@ const trans = useTrans();
         filters: Object, 
         mode: String,
         broadcastProviders: Object,
+        usage: Object,
     });
 
     // «افتراضي المنصّة» قيمته فارغة: تتبع المنشأة الإعداد العام إن تغيّر لاحقاً.

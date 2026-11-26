@@ -22,7 +22,8 @@ const props = defineProps<NodeProps>()
 // مولّد القماش: معرّف عقدةٍ محذوفة لا يُعاد لنسخة جديدة (main-canvas.vue).
 const nextFlowNodeId = inject<(() => string) | null>('nextFlowNodeId', null)
 
-const title = ref(props.data.title)
+// المسحوبة من القائمة تُحفظ بنوعها عنواناً («list»): يُعرض اسمها المترجم.
+const title = ref(props.data.title && props.data.title !== 'list' ? props.data.title : trans('Interactive list'))
 const uuid = ref(props.data.uuid)
 const isEditTitle = ref(false)
 
@@ -148,7 +149,7 @@ function getCharsCount(input: string): number {
     <div class="flex flex-col gap-y-2">
       <div class="flex justify-between items-center">
         <div class="flex gap-x-2">
-          <img src="~@/assets/images/icon_LLM.png" class="mt-1 h-4 w-4" alt="LLM icon" />
+          <img src="~@/assets/images/icon_LLM.png" class="mt-1 h-4 w-4" alt="" />
           <div class="flex flex-col gap-y-1">
             <FormInput v-if="isEditTitle" v-model="title" :name="''" :type="'text'" :class="'col-span-4'" @focusout="finishRename" @keyup.enter="finishRename"/>
             <h3 class="text-base" v-else>{{ title }}</h3>

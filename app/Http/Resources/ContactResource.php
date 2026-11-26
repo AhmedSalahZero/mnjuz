@@ -41,6 +41,8 @@ class ContactResource extends JsonResource
             'latest_chat_created_at' => $this->latest_chat_created_at,
             'is_blocked' => $this->is_blocked,
             'is_favorite' => $this->is_favorite,
+            // إضافيّان: ألغى الاشتراك في العروض؟ ومتى (ISO 8601). انظر MOBILE_CONTACT_MARKETING.md.
+            ...\App\Services\MarketingOptOut::payload($this->resource),
 			// 'is_new_contact'=>$this->is_new_contact,
             'ticket_status' => $this->ticket_status ?? null,
             'ticket_assigned_to' => $this->ticket_assigned_to ?? null,

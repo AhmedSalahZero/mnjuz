@@ -8,11 +8,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * هل تتّسع باقة المنشأة لما سيُضيفه الاستيراد؟
  *
- * الرسائل أشدّ من جهات الاتصال: بلوغ حدّ الرسائل بالضبط يكفي ليقف الردّ
- * الآلي ورسائل خارج الدوام ويُقفل نموذج الإرسال (count >= limit في
- * isSubscriptionFeatureLimitReached). فاستيرادٌ يملأ الحدّ إلى آخره يوقف
- * عمل المنشأة كلّه — نرفضه. أمّا جهات الاتصال فبلوغ حدّها يمنع الإضافة
- * فقط، فيُسمح بالوصول إليه لا بتجاوزه.
+ * جهات الاتصال حدٌّ إجمالي: بلوغه يمنع الإضافة فقط، فيُسمح بالوصول إليه لا
+ * بتجاوزه. والرسائل حدٌّ شهري لا يُحسب منه المستورد (تاريخه قديم)، فالسقف
+ * على الملف نفسه: لا يتجاوز رسائل الشهر.
  */
 final class ChatImportLimits
 {
@@ -36,17 +34,15 @@ final class ChatImportLimits
             }
         }
 
+        // حدّ الرسائل شهري، والمستورد تاريخٌ قديم لا يُحسب من الشهر (PlanUsage).
+        // فلا يستهلك رصيد الشهر ولا يُقاس به؛ لكن الملف الواحد لا يتجاوز
+        // حدّ الشهر، وإلا صار الاستيراد بلا سقف.
         $messageLimit = SubscriptionService::featureLimit($organizationId, 'message_limit');
-        if ($messageLimit !== null && $newMessages > 0) {
-            $current = DB::table('chats')->where('organization_id', $organizationId)->whereNull('deleted_at')->count();
-
-            if ($current + $newMessages >= $messageLimit) {
-                return __('This file has :new new messages, but your plan allows only :available more (limit :limit). Reaching the limit stops sending and auto-replies. Upgrade your plan or import a smaller file.', [
-                    'new' => number_format($newMessages),
-                    'available' => number_format(max(0, $messageLimit - $current - 1)),
-                    'limit' => number_format($messageLimit),
-                ]);
-            }
+        if ($messageLimit !== null && $newMessages > $messageLimit) {
+            return __("This file has :new new messages, but your plan's monthly message limit is :limit. Import a smaller file or upgrade your plan.", [
+                'new' => number_format($newMessages),
+                'limit' => number_format($messageLimit),
+            ]);
         }
 
         return null;

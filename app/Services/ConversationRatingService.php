@@ -73,6 +73,16 @@ class ConversationRatingService
                 return null;
             }
 
+            // رسالةٌ آلية كالردّ الآلي: تقف عند حدّ رسائل الشهر.
+            if (SubscriptionService::hasReachedMonthlyMessageLimit($organizationId)) {
+                Log::info('Conversation rating skipped: monthly message limit reached', [
+                    'contact_id' => $contact->id,
+                    'organization_id' => $organizationId,
+                ]);
+
+                return null;
+            }
+
             // الرسالة الحرّة لا تمرّ خارج نافذة الـ24 ساعة — واتساب يرفضها.
             if (!MessagingWindowHelper::isMessagingWindowOpen($contact)) {
                 Log::info('Conversation rating skipped: messaging window closed', [

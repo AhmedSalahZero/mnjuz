@@ -192,6 +192,116 @@ class RenewSubscriptionFreeTest extends TestCase
         $this->assertSame('2027-01-01 10:00:00', $row->valid_until);
     }
 
+    private function resetsAt(): ?string
+    {
+        return \App\Services\Subscription\PlanUsage::resetsAt($this->organization->id)?->utc()->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * يوم 31: الشهر بحساب فاتورة الدفع (31 يناير + شهر = 3 مارس)، فينتهي
+     * الاشتراك مع شهر الاستهلاك ويظهر موعد التصفير. كان 28 فبراير، وشهر
+     * الاستهلاك ينتهي 3 مارس، فلا موعد يظهر.
+     */
+    public function test_an_expired_subscription_renewed_on_the_31st_ends_with_its_usage_month(): void
+    {
+        $this->travelTo('2027-01-31 12:00:00');
+        $this->subscription();
+
+        $this->renew()->assertSuccessful();
+
+        $row = $this->row();
+        $this->assertSame('2027-01-31 12:00:00', $row->start_date);
+        $this->assertSame('2027-03-03 12:00:00', $row->valid_until);
+        $this->assertSame('2027-03-03 12:00:00', $this->resetsAt());
+    }
+
+    /** الساري يُمدّ إلى حدّ شهر الاستهلاك التالي من بدايته: 31 يناير + شهرين = 31 مارس. */
+    public function test_a_running_subscription_extends_to_its_next_usage_month_boundary(): void
+    {
+        $this->travelTo('2027-02-15 12:00:00');
+        $this->subscription([
+            'start_date' => '2027-01-31 10:00:00',
+            'valid_until' => '2027-03-03 10:00:00',
+        ]);
+
+        $this->renew()->assertSuccessful();
+
+        $row = $this->row();
+        $this->assertSame('2027-01-31 10:00:00', $row->start_date);
+        $this->assertSame('2027-03-31 10:00:00', $row->valid_until);
+
+        // وفي الشهر الأخير يظهر موعد التصفير مع نهاية الاشتراك.
+        $this->travelTo('2027-03-10 12:00:00');
+        $this->assertSame('2027-03-31 10:00:00', $this->resetsAt());
+    }
+
+    /** ثلاثة أشهر لساري: على حدود شهر الاستهلاك كلّها (31 مارس، 1 مايو، 31 مايو). */
+    public function test_a_running_subscription_extends_several_months_along_its_boundaries(): void
+    {
+        $this->travelTo('2027-02-15 12:00:00');
+        $this->subscription([
+            'start_date' => '2027-01-31 10:00:00',
+            'valid_until' => '2027-03-03 10:00:00',
+        ]);
+
+        $this->renew(['--months' => 3])->assertSuccessful();
+
+        $this->assertSame('2027-05-31 10:00:00', $this->row()->valid_until);
+    }
+
+    /**
+     * تجربةٌ سارية كالدفع أثناءها: الشهر المدفوع يبدأ الآن ومن صفر، وما بقي
+     * من التجربة لا يُضاف (createBillingInvoice يفعل الشيء نفسه).
+     */
+    public function test_a_running_trial_starts_its_months_now_like_a_payment(): void
+    {
+        $this->subscription([
+            'status' => 'trial',
+            'start_date' => '2026-11-01 09:00:00',
+            'valid_until' => '2026-11-15 09:00:00',
+        ]);
+
+        $this->renew()->assertSuccessful();
+
+        $row = $this->row();
+        $this->assertSame('2026-11-07 12:00:00', $row->start_date);
+        $this->assertSame('2026-12-07 12:00:00', $row->valid_until);
+        $this->assertSame('active', $row->status);
+    }
+
+    /**
+     * بلا valid_until: مسار المنتهي كما كان (بداية جديدة). بساعةٍ حقيقية لا
+     * مجمّدة: Carbon::parse(null) لحظةٌ بعد $now بأجزاء الثانية، فلو قيس بها
+     * لبدا الاشتراك سارياً وبقي start_date القديم.
+     */
+    public function test_a_subscription_without_an_end_starts_again(): void
+    {
+        $this->travelBack();
+        $this->subscription(['valid_until' => null]);
+
+        $this->renew()->assertSuccessful();
+
+        $row = $this->row();
+        $this->assertNotSame('2025-10-28 17:18:42', $row->start_date);
+        $this->assertSame(
+            \Carbon\Carbon::parse($row->start_date, 'UTC')->addMonthWithOverflow()->toDateTimeString(),
+            $row->valid_until
+        );
+    }
+
+    /** نهايةٌ ليست على حدّ شهر (عُدّلت يدوياً): شهرٌ من نهايتها كما كان. */
+    public function test_a_running_subscription_off_its_month_boundary_gets_a_month_from_its_end(): void
+    {
+        $this->subscription([
+            'start_date' => '2026-11-01 10:00:00',
+            'valid_until' => '2026-11-20 10:00:00',
+        ]);
+
+        $this->renew()->assertSuccessful();
+
+        $this->assertSame('2026-12-20 10:00:00', $this->row()->valid_until);
+    }
+
     public function test_dry_run_changes_nothing(): void
     {
         $this->subscription();

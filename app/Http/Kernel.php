@@ -104,6 +104,8 @@ class Kernel extends HttpKernel
         'admin.developer' => \App\Http\Middleware\EnsureAdminDeveloperAccess::class,
         'org.agent.restrict' => \App\Http\Middleware\RestrictOrganizationAgent::class,
         'ensure.organization' => \App\Http\Middleware\EnsureCurrentOrganization::class,
-	
+        // حدّ رسائل الشهر على مسارات الإرسال: message.limit:web|mobile|bearer
+        'message.limit' => \App\Http\Middleware\EnsureMonthlyMessageLimit::class,
+
     ];
 }

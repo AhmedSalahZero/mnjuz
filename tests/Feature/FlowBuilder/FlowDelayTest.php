@@ -91,6 +91,49 @@ class FlowDelayTest extends FlowBuilderTestCase
         $this->assertSame(['هل نذكّرك لاحقاً؟'], $this->sentBodies());
     }
 
+    /** بلغت المنشأة حدّ رسائل شهرها أثناء الانتظار: الخطوة المؤجّلة لا تُرسل. */
+    public function test_the_delayed_step_stops_when_the_monthly_message_limit_is_reached(): void
+    {
+        $this->delayedBranchFlow();
+
+        $this->receive('start');
+        $this->receiveButton('نعم');
+
+        $plan = \App\Models\Subscription::where('organization_id', $this->organization->id)->first()->plan;
+        $plan->update(['metadata' => json_encode(array_merge(json_decode($plan->metadata, true), [
+            'message_limit' => \App\Models\Chat::where('organization_id', $this->organization->id)->count(),
+        ]))]);
+        \Illuminate\Support\Facades\Cache::flush();
+
+        $this->pendingJob()->handle();
+
+        $this->assertSame(['هل نذكّرك لاحقاً؟'], $this->sentBodies());
+        // والجلسة انتهت: لا يبقى العميل واقفاً على تأخير لن يُستأنف أبداً.
+        $this->assertNull($this->flowSession());
+    }
+
+    /** مهمة قديمة لا تمسّ جلسةً غادرت التأخير إلى خطوة أخرى، ولو بلغ الحدّ. */
+    public function test_at_the_limit_a_stale_delay_job_keeps_a_session_that_moved_on(): void
+    {
+        $this->delayedBranchFlow();
+
+        $this->receive('start');
+        $this->receiveButton('نعم');
+        $job = $this->pendingJob();
+        // العميل انتقل إلى خطوة أخرى في الجلسة نفسها.
+        $this->flowSession()->update(['current_step' => '5']);
+
+        $plan = \App\Models\Subscription::where('organization_id', $this->organization->id)->first()->plan;
+        $plan->update(['metadata' => json_encode(array_merge(json_decode($plan->metadata, true), [
+            'message_limit' => \App\Models\Chat::where('organization_id', $this->organization->id)->count(),
+        ]))]);
+        \Illuminate\Support\Facades\Cache::flush();
+
+        $job->handle();
+
+        $this->assertSame('5', (string) $this->flowSession()?->current_step);
+    }
+
     /** رسالة أثناء الانتظار تذهب لبقية الردود، والتأخير يُكمل في موعده. */
     public function test_a_message_during_the_wait_goes_to_the_other_replies(): void
     {

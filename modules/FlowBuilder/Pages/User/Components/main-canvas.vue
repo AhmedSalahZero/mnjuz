@@ -10,6 +10,7 @@ import ButtonsNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nod
 import ListNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/List-node.vue'
 import MediaNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Media-node.vue'
 import TextNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Text-node.vue'
+import LocationRequestNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/LocationRequest-node.vue'
 import ActionNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Action-node.vue'
 import { Test_data } from '@/lib/constant'
 import { nextNodeId } from '@modules/FlowBuilder/Pages/User/Components/vue-flow/flowNodes.js'
@@ -39,7 +40,7 @@ const issueNodeId = () => {
 provide('nextFlowNodeId', issueNodeId)
 
 // عقد الرسائل والإجراءات التي في القائمة الجانبية وحدها تُنشأ بالإفلات.
-const MESSAGE_NODE_TYPES = ['text', 'media', 'buttons', 'list']
+const MESSAGE_NODE_TYPES = ['text', 'media', 'buttons', 'list', 'location_request']
 
 /**
  * البداية لا تُحذف: كان Backspace يحذفها ولا سبيل لإعادتها، فيحفظ المسار
@@ -57,6 +58,7 @@ const nodeTypes = {
 	buttons: markRaw(ButtonsNode),
 	media: markRaw(MediaNode),
 	text: markRaw(TextNode),
+	location_request: markRaw(LocationRequestNode),
 	action: markRaw(ActionNode),
 }
 
@@ -169,8 +171,8 @@ const emit = defineEmits(['updateStatus', 'updatePayload'])
 
 const getDefaultConfig = (actionType: string) => {
 	switch (actionType) {
+		// remove_from_group بلا إعداد: يُزيل من كل المجموعات (default أدناه).
 		case 'add_to_group':
-		case 'remove_from_group':
 			return { group_id: '' }
 		case 'update_contact':
 			return {

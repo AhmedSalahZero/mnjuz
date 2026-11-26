@@ -167,7 +167,7 @@ function getCharsCount(input: string): number {
     <div class="flex flex-col gap-y-2">
       <div class="flex justify-between items-center">
         <div class="flex gap-x-2">
-          <img src="~@/assets/images/icon_LLM.png" class="mt-1 h-4 w-4" alt="LLM icon" />
+          <img src="~@/assets/images/icon_LLM.png" class="mt-1 h-4 w-4" alt="" />
           <div class="flex flex-col gap-y-1">
             <FormInput v-if="isEditTitle" v-model="title" :name="''" :type="'text'" :class="'col-span-4'" @focusout="finishRename" @keyup.enter="finishRename"/>
             <h3 class="text-base" v-else>{{ title }}</h3>

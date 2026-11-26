@@ -30,7 +30,7 @@ class SubscriptionHelper
     {
         $subscription = Subscription::where('organization_id', $organizationId)->first();
 
-        if ($subscription && $subscription->valid_until >= now()) {
+        if ($subscription && !$subscription->hasEnded()) {
             return true;
         }
     

@@ -150,6 +150,7 @@
 									:submitEnabled="false" :initialTemplate="form2.auth_template"
 									:initialParameters="settings?.auth_template_parameters ?? null"
 									:showTemplateSelector="false"
+									:contactFieldOptions="props.contactFieldOptions || []"
 									@update:parameters="value => form2.auth_template_parameters = value" />
 							</div>
 						</div>
@@ -234,6 +235,30 @@
 									</svg>
 								</div>
 								<audio ref="audioPlayer"></audio>
+							</div>
+						</div>
+					</div>
+					<div class="bg-white border border-slate-200 rounded-lg py-2 text-sm mb-4">
+						<div class="px-4 pt-2 pb-4">
+							<h2 class="text-[17px]">{{ $t('Campaign sending settings') }}</h2>
+						</div>
+						<div class="flex space-x-10 w-full px-4 py-6">
+							<div class="w-[60%]">
+								<span class="text-slate-600">{{ $t('Wait between every {count} contacts (minutes)', { count: campaignSendPace.group_size }) }}</span>
+								<div class="text-xs text-slate-700 flex items-center">
+									<svg class="mr-1 shrink-0" xmlns="http://www.w3.org/2000/svg" width="15" height="15"
+										viewBox="0 0 24 24" aria-hidden="true">
+										<path fill="none" stroke="currentColor" stroke-linecap="round"
+											stroke-linejoin="round" stroke-width="2"
+											d="M12 11v5m0 5a9 9 0 1 1 0-18a9 9 0 0 1 0 18Zm.05-13v.1h-.1V8h.1Z" />
+									</svg>
+									<span>{{ $t('The campaign is sent to {count} contacts, then waits this long before the next {count}. 0 sends without waiting.', { count: campaignSendPace.group_size }) }}</span>
+								</div>
+							</div>
+							<div class="w-[40%] flex justify-end">
+								<FormInput v-model.number="form2.campaign_send_pause_minutes"
+									:error="form2.errors.campaign_send_pause_minutes" :name="''"
+									:type="'number'" :min="'0'" :max="String(campaignSendPace.max_minutes)" :class="'w-24'" />
 							</div>
 						</div>
 					</div>
@@ -418,9 +443,13 @@ const props = defineProps({
 	countries: { type: Array, default: () => [] },
 	sounds: { type: Array, default: () => [] },
 	templates: { type: Array, default: () => [] },
+	// حقول جهة الاتصال المخصّصة لقائمة «ديناميكي» في قالب التحقّق.
+	contactFieldOptions: { type: Array, default: () => [] },
 	leaveOrganizationSectionVisible: { type: Boolean, default: false },
 	canDetachFromCurrentOrganization: { type: Boolean, default: false },
 	canDeleteAccount: { type: Boolean, default: false },
+	// «المدة بين كل 10 جهات اتصال» بقيمتها الافتراضية من الخادم (CampaignSendPace).
+	campaignSendPace: { type: Object, default: () => ({ minutes: 0, group_size: 10, max_minutes: 60 }) },
 })
 const statusView = ref(false)
 const leaveProcessing = ref(false)
@@ -488,6 +517,7 @@ const form2 = useForm({
 	move_failed_contacts_to_group: settings.value && settings.value?.campaigns?.move_failed_contacts_to_group ? settings.value?.campaigns?.move_failed_contacts_to_group : false,
 	resend_intervals: settings?.value?.campaigns?.resend_intervals ?? [1, 3, 6],
 	failed_campaign_group: settings.value && settings.value?.campaigns?.failed_campaign_group ? settings.value.campaigns?.failed_campaign_group : null,
+	campaign_send_pause_minutes: props.campaignSendPace.minutes,
 	support_ticket_form_url: settings.value?.support?.ticket_form_url ?? '',
 })
 

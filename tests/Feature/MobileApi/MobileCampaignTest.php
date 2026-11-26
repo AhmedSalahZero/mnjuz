@@ -7,6 +7,7 @@ use App\Models\Campaign;
 use App\Models\CampaignLog;
 use App\Models\CampaignMediaHistory;
 use App\Models\Contact;
+use App\Models\ContactField;
 use App\Models\ContactGroup;
 use App\Models\Organization;
 use App\Models\Template;
@@ -233,6 +234,86 @@ class MobileCampaignTest extends MobileApiTestCase
         foreach ($fields as $field) {
             $this->assertSame($expected[$field['id']], $resolver->getParameters($contact, $field['id']), $field['id']);
         }
+    }
+
+    private function contactField(string $name, int $position, ?Organization $organization = null, bool $deleted = false): ContactField
+    {
+        return ContactField::create([
+            'organization_id' => ($organization ?? $this->organization)->id,
+            'position' => $position,
+            'name' => $name,
+            'type' => 'input',
+            'value' => 'number',
+            'required' => 0,
+            'deleted_at' => $deleted ? now() : null,
+        ]);
+    }
+
+    /**
+     * حقول جهة الاتصال المخصّصة تلحق الأساسية في dynamic_fields بترتيب
+     * الإعدادات، وid هو ما يُرسل في value. dynamic_values (النسخ القديمة
+     * تعرض نصوصها كما هي) تبقى الخمسة الأساسية، فلا تعرض «field:...» خاماً.
+     */
+    public function test_dynamic_fields_include_the_organization_contact_fields(): void
+    {
+        $other = Organization::factory()->create(['created_by' => $this->owner->id]);
+        $this->contactField('عدد الطلبات', 2);
+        $this->contactField('المدينة', 1);
+        $this->contactField('حقل محذوف', 3, null, true);
+        $this->contactField('حقل منشأة أخرى', 1, $other);
+
+        foreach (['/api/v1/campaigns/options', '/api/v1/campaigns/templates/' . $this->template->uuid] as $endpoint) {
+            $response = $this->getJson($endpoint, ['Accept-Language' => 'ar'])->assertOk();
+
+            $this->assertSame([
+                ['id' => 'first name', 'label' => 'الاسم الأول لجهة الاتصال'],
+                ['id' => 'last name', 'label' => 'اسم عائلة جهة الاتصال'],
+                ['id' => 'name', 'label' => 'الاسم الكامل لجهة الاتصال'],
+                ['id' => 'phone', 'label' => 'هاتف جهة الاتصال'],
+                ['id' => 'email', 'label' => 'بريد جهة الاتصال'],
+                ['id' => 'field:المدينة', 'label' => 'المدينة'],
+                ['id' => 'field:عدد الطلبات', 'label' => 'عدد الطلبات'],
+            ], $response->json('data.dynamic_fields'), $endpoint);
+            $this->assertSame(['first name', 'last name', 'name', 'phone', 'email'], $response->json('data.dynamic_values'), "old contract: {$endpoint}");
+        }
+    }
+
+    /** كل id في القائمة، المخصّص منها أيضاً، يعرفه المُرسِل. */
+    public function test_every_listed_custom_field_resolves_to_the_contact_data(): void
+    {
+        $resolver = new class {
+            use TemplateTrait;
+        };
+        $this->contactField('عدد الطلبات', 1);
+        $this->contactField('المدينة', 2);
+        $contact = $this->contact(['metadata' => json_encode(['عدد الطلبات' => 7, 'المدينة' => 'جدة'], JSON_UNESCAPED_UNICODE)]);
+
+        $fields = $this->getJson('/api/v1/campaigns/options')->assertOk()->json('data.dynamic_fields');
+        $custom = array_values(array_filter($fields, fn ($field) => str_starts_with($field['id'], 'field:')));
+
+        $this->assertSame(['field:عدد الطلبات', 'field:المدينة'], array_column($custom, 'id'));
+        $this->assertSame('7', $resolver->getParameters($contact, 'field:عدد الطلبات'));
+        $this->assertSame('جدة', $resolver->getParameters($contact, 'field:المدينة'));
+    }
+
+    public function test_a_campaign_from_the_app_can_use_a_custom_field(): void
+    {
+        $this->contactField('عدد الطلبات', 1);
+        $this->contact();
+
+        $payload = $this->textCampaignPayload();
+        $payload['body']['parameters'][1] = ['type' => 'text', 'selection' => 'dynamic', 'value' => 'field:عدد الطلبات'];
+
+        $response = $this->postJson('/api/v1/campaigns', $payload)->assertOk()->assertJsonPath('success', true);
+
+        $metadata = json_decode(Campaign::where('uuid', $response->json('data.uuid'))->value('metadata'), true);
+        $this->assertSame('field:عدد الطلبات', $metadata['body']['parameters'][1]['value']);
+
+        // حقل لا تملكه المنشأة: رسالة الويب نفسها بغلاف التطبيق.
+        $payload['body']['parameters'][1]['value'] = 'field:رصيد النقاط';
+        $this->postJson('/api/v1/campaigns', $payload)
+            ->assertStatus(400)
+            ->assertJsonValidationErrors(['body.parameters.1.value'], 'errors');
     }
 
     public function test_a_template_of_another_organization_is_not_found(): void

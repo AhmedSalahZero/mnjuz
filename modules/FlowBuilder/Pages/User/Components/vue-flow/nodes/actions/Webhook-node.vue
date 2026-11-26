@@ -176,10 +176,7 @@ const isActive = computed(() => props.data?.is_active !== false)
 
 const showEditModal = ref(false)
 
-const actionName = computed(() => {
-  const actionConfig = config.value
-  return 'Webhook'
-})
+const actionName = computed(() => trans('Webhook'))
 
 const editForm = reactive({
   config: {},

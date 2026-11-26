@@ -26,7 +26,7 @@ class StoreChannelTemplate extends FormRequest
     public function rules(): array
     {
         $channel = (string) $this->route('channel');
-        $organizationId = (int) session()->get('current_organization');
+        $organizationId = $this->organizationId();
         $current = $this->currentTemplate();
 
         $rules = [
@@ -104,6 +104,12 @@ class StoreChannelTemplate extends FormRequest
         ];
     }
 
+    /** منشأة الويب من الجلسة؛ التطبيق يقرؤها من التوكن (MobileStoreChannelTemplate). */
+    protected function organizationId(): int
+    {
+        return (int) session()->get('current_organization');
+    }
+
     /** القالب الذي يُعدَّل (مقيّد بالمنشأة والقناة)، أو null عند الإنشاء. */
     public function currentTemplate(): ?ChannelTemplate
     {
@@ -113,7 +119,7 @@ class StoreChannelTemplate extends FormRequest
             return null;
         }
 
-        return ChannelTemplate::forOrganization((int) session()->get('current_organization'))
+        return ChannelTemplate::forOrganization($this->organizationId())
             ->forChannel((string) $this->route('channel'))
             ->where('uuid', $uuid)
             ->first();

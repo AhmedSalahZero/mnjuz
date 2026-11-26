@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Chat\AgentsBusyNotice;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -201,6 +202,14 @@ class AgentPerformanceService
         return array_map('intval', array_keys(AgentPresence::liveMap($this->organizationId)));
     }
 
+    /** فعّلت المنشأة «كل الموظفين مشغولون» يوماً (حُفظ إعدادها ولو أُطفئ بعدها)؟ */
+    private function organizationEverUsedBusyNotice(): bool
+    {
+        $metadata = json_decode((string) DB::table('organizations')->where('id', $this->organizationId)->value('metadata'), true);
+
+        return is_array($metadata['tickets']['busy_notice'] ?? null);
+    }
+
     /**
      * متوسط أول زمن استجابة لكل موظف: نزاوج كل رسالة واردة مع أول رد صادر من
      * موظف بعدها لنفس جهة الاتصال ضمن النطاق.
@@ -221,6 +230,14 @@ class AgentPerformanceService
             ->orderBy('contact_id')
             ->orderBy('created_at')
             ->select(['contact_id', 'type', 'user_id', 'created_at'])
+            // رسالة «كل الموظفين مشغولون» ليست رداً: تُحسب في SQL فلا تُنقل
+            // metadata كل الرسائل. JsonText يكتبها "busy_notice":true بلا مسافة.
+            // قراءتها تقرأ metadata الرسائل الآلية (أكبر منشأة لشهر: 9 ← 13 ث)،
+            // فلا يدفعها إلا من فعّل الخاصية يوماً.
+            ->when($this->organizationEverUsedBusyNotice(), fn ($query) => $query->selectRaw(
+                "(type = 'outbound' AND user_id IS NULL AND metadata LIKE ?) AS is_busy_notice",
+                ['%"' . AgentsBusyNotice::METADATA_MARKER . '":true%']
+            ))
             ->cursor();
 
         $sums = [];
@@ -234,6 +251,11 @@ class AgentPerformanceService
                 if (!isset($pendingInboundAt[$contactId])) {
                     $pendingInboundAt[$contactId] = $chat->created_at;
                 }
+                continue;
+            }
+
+            // «كل الموظفين مشغولون» لا تُنهي الانتظار: ردّ الموظف بعدها هو الأول.
+            if ((int) ($chat->is_busy_notice ?? 0) === 1) {
                 continue;
             }
 

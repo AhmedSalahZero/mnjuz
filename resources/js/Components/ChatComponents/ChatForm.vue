@@ -1022,12 +1022,9 @@ onBeforeUnmount(() => {
 				</svg>
 			</span>
 			<div>
-				<div class="text-sm">{{ $t('Maximum chat limit reached') }}</div>
+				<div class="text-sm">{{ $t("This month's message limit is reached") }}</div>
 				<div class="text-sm">
-					{{ $t(
-						'You have reached the maximum chat limit for your subscription! Please upgrade to send/receive more messages',
-					)
-					}}
+					{{ $t("Sending resumes when your plan's month renews, or when you upgrade it. Customer messages keep arriving.") }}
 				</div>
 			</div>
 		</div>

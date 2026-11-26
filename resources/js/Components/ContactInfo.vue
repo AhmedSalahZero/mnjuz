@@ -4,10 +4,14 @@ import DropdownItem from '@/Components/DropdownItem.vue'
 import DropdownItemGroup from '@/Components/DropdownItemGroup.vue'
 import { Link, router, useForm } from '@inertiajs/vue3'
 import { useTrans } from '@/Composables/useTrans'
-import { ref, watchEffect } from 'vue'
+import { googleMapsUrl, normalizeContactLocation } from '@/Composables/contactLocation.js'
+import { computed, ref, watchEffect } from 'vue'
 
 const trans = useTrans()
 const props = defineProps(['contact', 'fields', 'locationSettings'])
+
+// آخر موقع شاركه العميل على واتساب (contacts.location).
+const sharedLocation = computed(() => normalizeContactLocation(props.contact?.location))
 const contact = ref(props.contact)
 const metadata =
   props.contact.metadata !== null && props.contact.metadata !== ''
@@ -289,6 +293,15 @@ const getAddressDetail = (value, key) => {
         <div>
           <span>{{ getAddressDetail(contact.address, 'country') }}</span>
         </div>
+        <template v-if="sharedLocation">
+          <div class="text-right text-slate-500 pb-2">
+            <span>{{ $t('Last shared location') }}</span>
+          </div>
+          <div class="flex flex-col pb-2">
+            <span v-if="sharedLocation.name || sharedLocation.address">{{ [sharedLocation.name, sharedLocation.address].filter(Boolean).join(' — ') }}</span>
+            <a :href="googleMapsUrl(sharedLocation)" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline">📍 {{ $t('Directions') }}</a>
+          </div>
+        </template>
       </div>
     </div>
     <div

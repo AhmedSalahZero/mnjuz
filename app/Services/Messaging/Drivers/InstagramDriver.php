@@ -50,7 +50,8 @@ class InstagramDriver extends MetaDriver
                 'audio' => 25 * 1024 * 1024,
             ],
             imageMimeTypes: ['image/jpeg', 'image/png'],
-            campaigns: true,
+            // لا حملات جديدة (CampaignChannels::creatable)؛ القائمة تكمل إرسالها.
+            campaigns: false,
         );
     }
 

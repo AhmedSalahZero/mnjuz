@@ -75,7 +75,7 @@ class InboundMessageRecorder
 
         $this->createChatLog($contact->id, $chat->id);
 
-        ProcessTicketAssignmentJob::dispatchSync($contact->id, $organizationId, true);
+        ProcessTicketAssignmentJob::dispatchSync($contact->id, $organizationId, true, (int) $chat->id);
 
         if ($message->hasMedia()) {
             ProcessChannelMediaDownloadJob::dispatch(

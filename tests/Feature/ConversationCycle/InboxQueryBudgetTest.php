@@ -79,10 +79,13 @@ class InboxQueryBudgetTest extends CycleTestCase
         return $headers;
     }
 
-    /** عدّ حدّ الباقة بعينه (لا عدّاد غير المقروء — ذاك مفهرس ويبقى). */
+    /**
+     * عدّ حدّ الباقة بعينه (لا عدّاد غير المقروء — ذاك مفهرس ويبقى): رسائل
+     * شهر الاشتراك الحالي، والمحذوف منها، بلا المستورد (PlanUsage).
+     */
     private function countsAllMessages(array $queries): bool
     {
-        return collect($queries)->contains(fn (string $sql) => $sql === 'select count(*) as aggregate from `chats` where `organization_id` = ? and `deleted_at` is null');
+        return collect($queries)->contains(fn (string $sql) => $sql === 'select count(*) as aggregate from `chats` where `organization_id` = ? and `created_at` >= ? and `created_at` < ? and `chat_import_id` is null');
     }
 
     // ───────────────────── فتح محادثة ─────────────────────

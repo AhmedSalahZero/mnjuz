@@ -75,8 +75,7 @@
 						</div>
 						<div class="text-sm bg-slate-100 p-3 rounded-lg">
 							<h3>{{ $t('Recipients') }}</h3>
-							<p>{{ props.campaign.contact_group_id === '0' ? 'All Contacts' : props.campaign?.contact_group?.name }}
-							</p>
+							<p>{{ recipientsLabel }}</p>
 						</div>
 						<div class="text-sm bg-slate-100 p-3 rounded-lg">
 							<h3>{{ $t('Time scheduled') }}</h3>
@@ -108,7 +107,7 @@ import WhatsappTemplate from '@/Components/WhatsappTemplate.vue'
 import CarouselCardsStrip from '@/Components/Template/CarouselCardsStrip.vue'
 import ChannelIcon from '@/Components/ChannelIcon.vue'
 import ChannelMessagePreview from '@/Components/ChannelMessagePreview.vue'
-import { campaignTemplateLabel, isWhatsappCampaign, parseMessageDesign, parseMessagePayload, parseTemplateMetadata, tracksDelivery } from '@/Composables/campaignDisplay.js'
+import { campaignRecipients, campaignTemplateLabel, isWhatsappCampaign, parseMessageDesign, parseMessagePayload, parseTemplateMetadata, tracksDelivery } from '@/Composables/campaignDisplay.js'
 import EmailPreview from '@/Components/EmailBuilder/EmailPreview.vue'
 import { substituteVariables } from '@/Composables/carouselTemplate.js'
 import { Link, router } from "@inertiajs/vue3"
@@ -130,6 +129,15 @@ const message = computed(() => parseMessagePayload(props.campaign?.message_paylo
 const emailDesign = computed(() => (campaignChannel.value === 'email' ? parseMessageDesign(props.campaign?.message_payload) : null))
 // تيليجرام لا يُبلغ البوت بالتسليم ولا القراءة، والبريد لا نتتبّع فتحه.
 const deliveryTracked = computed(() => tracksDelivery(campaignChannel.value))
+
+const recipientsLabel = computed(() => {
+	const recipients = campaignRecipients(props.campaign)
+
+	if (recipients.kind === 'all') return trans('All contacts')
+	if (recipients.kind === 'contacts') return trans('Specific contacts ({count})', { count: recipients.count })
+
+	return recipients.name || '—'
+})
 
 // بطاقات حملة الـ carousel كما حُفظت: الوسائط المختارة، والمتغيّر الثابت بقيمته.
 const campaignCarousel = computed(() => {

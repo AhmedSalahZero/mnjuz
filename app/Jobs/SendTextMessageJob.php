@@ -25,6 +25,13 @@ class SendTextMessageJob implements ShouldQueue
     public ?string $buttonLabel;
     public ?string $messageUUID;
     public mixed $tempMessageId;
+    /**
+     * علامات تُضاف إلى metadata الرسالة المحفوظة (مثل busy_notice). بقيمة
+     * افتراضية: job في الطابور قبل إضافتها يُقرأ بها فارغة.
+     *
+     * @var array<string, mixed>
+     */
+    public array $chatMetadata = [];
 
     public function __construct(
         int $organizationId,
@@ -37,7 +44,8 @@ class SendTextMessageJob implements ShouldQueue
         ?string $footer = null,
         ?string $buttonLabel = null,
         ?string $messageUUID = null,
-        mixed $tempMessageId = null
+        mixed $tempMessageId = null,
+        array $chatMetadata = []
     ) {
         $this->organizationId = $organizationId;
         $this->contactUuid = $contactUuid;
@@ -50,6 +58,7 @@ class SendTextMessageJob implements ShouldQueue
         $this->buttonLabel = $buttonLabel;
         $this->messageUUID = $messageUUID;
         $this->tempMessageId = $tempMessageId;
+        $this->chatMetadata = $chatMetadata;
     }
 
     public function handle(): void
@@ -76,7 +85,9 @@ class SendTextMessageJob implements ShouldQueue
                 $this->footer,
                 $this->buttonLabel,
                 $this->messageUUID,
-                $this->tempMessageId
+                $this->tempMessageId,
+                null,
+                $this->chatMetadata
             );
 
             return;
@@ -108,7 +119,9 @@ class SendTextMessageJob implements ShouldQueue
             $this->footer,
             $this->buttonLabel,
             $this->messageUUID,
-            $this->tempMessageId
+            $this->tempMessageId,
+            null,
+            $this->chatMetadata
         );
     }
 }

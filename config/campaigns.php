@@ -30,4 +30,25 @@ return [
         'email' => (int) env('CAMPAIGN_EMAIL_SEND_BATCH_SIZE', 2),
     ],
 
+    /*
+    | "Wait between every 10 contacts" (organization setting, in minutes; see
+    | App\Services\CampaignSendPace). After this many messages on one channel
+    | the channel waits the minutes the merchant set. It counts across ticks,
+    | so email's smaller batches add up to the same group.
+    */
+    'send_pause_group_size' => (int) env('CAMPAIGN_SEND_PAUSE_GROUP_SIZE', 10),
+
+    /*
+    |--------------------------------------------------------------------------
+    | "Specific contacts" audience
+    |--------------------------------------------------------------------------
+    |
+    | The most contacts one campaign can hand-pick (web and mobile app). The
+    | selection travels in the create request, so it stays bounded; a larger
+    | audience is sent to a contact group instead.
+    |
+    */
+
+    'max_selected_contacts' => (int) env('CAMPAIGN_MAX_SELECTED_CONTACTS', 5000),
+
 ];

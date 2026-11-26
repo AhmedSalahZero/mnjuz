@@ -49,7 +49,7 @@ class ChunkedUploadController extends Controller
             // أو contact_uuid لجهات القنوات الأخرى (المحادثة المباشرة) — بلا رقم.
             'phone' => ['required_without:contact_uuid', 'nullable', 'string', 'max:255', function ($attribute, $value, $fail) {
                 if ($value !== null && $value !== '' && !PhoneService::isValid($value)) {
-                    $fail('The phone number is not valid.');
+                    $fail(__('The phone number is not valid.'));
                 }
             }],
             'contact_uuid' => ['nullable', 'uuid'],

@@ -46,7 +46,7 @@ class StoreUser extends FormRequest
                 $phoneNumber = new PhoneNumber($value);
 
                 if (!$phoneNumber->isValid()) {
-                    $fail('The ' . $attribute . ' is not valid.');
+                    $fail(__('The :attribute is not valid.'));
                 }
             },
         ];

@@ -39,9 +39,9 @@ Route::middleware([AuthenticateBearerToken::class])->group(function () {
     Route::delete('/contacts/{uuid}', [App\Http\Controllers\ApiController::class, 'destroyContact']);
 	
 	Route::middleware(['ExcludeRouteFromDocs'])->group(function () {
-		Route::post('/send', [App\Http\Controllers\ApiController::class, 'sendMessage']);
-    Route::post('/send/template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessage']);
-    Route::post('/send/media', [App\Http\Controllers\ApiController::class, 'sendMediaMessage']);
+		Route::post('/send', [App\Http\Controllers\ApiController::class, 'sendMessage'])->middleware('message.limit:bearer');
+    Route::post('/send/template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessage'])->middleware('message.limit:bearer');
+    Route::post('/send/media', [App\Http\Controllers\ApiController::class, 'sendMediaMessage'])->middleware('message.limit:bearer');
     Route::post('/campaigns', [App\Http\Controllers\ApiController::class, 'storeCampaign']);
     
 
@@ -94,6 +94,8 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
     Route::put('/contacts/{uuid}', [App\Http\Controllers\ApiController::class, 'updateContact']);
 	Route::get('/contacts/{id}', [App\Http\Controllers\ApiController::class, 'getContactDetail']);
     Route::delete('/contacts/{uuid}', [App\Http\Controllers\ApiController::class, 'destroyContact']);
+    // الاشتراك في العروض: MOBILE_CONTACT_MARKETING.md
+    Route::put('/contacts/{contact}/marketing', [App\Http\Controllers\Api\MobileContactMarketingController::class, 'update']);
 	
 	
 	Route::get('/contact-groups', [App\Http\Controllers\ApiController::class, 'listContactGroups']);
@@ -110,7 +112,7 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	// Route::get('contacts/{uuid}/remove-from-group', [App\Http\Controllers\ApiController::class, 'removeFromGroup']);
 
 	
-	Route::post('/send-msg', [App\Http\Controllers\ApiController::class, 'sendMsg']);
+	Route::post('/send-msg', [App\Http\Controllers\ApiController::class, 'sendMsg'])->middleware('message.limit:mobile');
     // نقطة الملفات المستقلّة معطّلة عمداً: /send-msg يقبل الملف والملفات
     // والنصّ معاً، ونقطتان لغرض واحد تتفرّقان عند أول تعديل. المعالج نفسه
     // باقٍ ويُستدعى من sendMsg.
@@ -118,11 +120,11 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
     // الملف الكبير على قطع: الوكيل الأمامي يقطع أي طلب تجاوز ١٢٥ ثانية، فطلبٌ
     // واحد بملفٍ كبير على شبكة جوال يموت دائماً بلا رسالة. نظيرة مسار الويب
     // /chats/upload/chunk، والمنشأة من التوكن لا من الجلسة.
-    Route::post('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'store']);
+    Route::post('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'store'])->middleware('message.limit:mobile');
     Route::delete('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'destroy']);
     Route::get('/list-templates', [App\Http\Controllers\ApiController::class, 'listTemplates']);
-    Route::post('/send-template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessageByUUID']);
-	Route::post('/send-auth-template', [App\Http\Controllers\ApiController::class, 'sendAuthTemplate']);
+    Route::post('/send-template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessageByUUID'])->middleware('message.limit:mobile');
+	Route::post('/send-auth-template', [App\Http\Controllers\ApiController::class, 'sendAuthTemplate'])->middleware('message.limit:mobile');
 	// Route::get('/list-chat-contacts', [App\Http\Controllers\ApiController::class, 'listChatContacts']); // removed because it is not used in the mobile app
 	// Route::get('/list-messages-for-contact/{uuid}', [App\Http\Controllers\ApiController::class, 'listChatContactsForContact']);
 	Route::get('/list-messages-from-uuid-to-end', [App\Http\Controllers\ApiController::class, 'listChatMessagesFromUuidToEnd']);
@@ -134,8 +136,8 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	Route::post('assign-ticket',[App\Http\Controllers\ApiController::class, 'assignContactToUserThroughTicket']);
 	Route::post('mark-as-read',[App\Http\Controllers\ApiController::class, 'markAsRead']);
 	
-	Route::post('/request-location', [App\Http\Controllers\ApiController::class, 'requestLocation']);
-	Route::post('/send-location', [App\Http\Controllers\ApiController::class, 'sendLocation']);
+	Route::post('/request-location', [App\Http\Controllers\ApiController::class, 'requestLocation'])->middleware('message.limit:mobile');
+	Route::post('/send-location', [App\Http\Controllers\ApiController::class, 'sendLocation'])->middleware('message.limit:mobile');
 	Route::get('/organization-location', [App\Http\Controllers\ApiController::class, 'organizationLocation']);
 	Route::post('/performance/heartbeat', [App\Http\Controllers\ApiController::class, 'performanceHeartbeat']);
 	Route::post('/performance/offline', [App\Http\Controllers\ApiController::class, 'performanceOffline']);
@@ -170,9 +172,14 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	Route::post('/settings/general', [App\Http\Controllers\Api\MobileSettingController::class, 'updateGeneral']);
 	Route::get('/settings/working-hours', [App\Http\Controllers\Api\MobileSettingController::class, 'workingHours']);
 	Route::post('/settings/working-hours', [App\Http\Controllers\Api\MobileSettingController::class, 'updateWorkingHours']);
+	// رسالة «كل الموظفين مشغولون» — تقابل كارتها في إعدادات التذاكر على الويب
+	Route::get('/settings/busy-notice', [App\Http\Controllers\Api\MobileSettingController::class, 'busyNotice']);
+	Route::post('/settings/busy-notice', [App\Http\Controllers\Api\MobileSettingController::class, 'updateBusyNotice']);
 
 	// متغيّرات الرسائل — تقابل «اختر متغيّر» في الويب
 	Route::get('/settings/placeholders', [App\Http\Controllers\Api\MobileSettingController::class, 'placeholders']);
+	// استهلاك الباقة — للمالك والمدير كالويب.
+	Route::get('/settings/usage', [App\Http\Controllers\Api\MobileSettingController::class, 'usage']);
 
 	// تذاكر الدعم — طلبٌ يفتحه صاحب الحساب لفريق الدعم عندنا.
 	// غير /tickets أعلاه: تلك حالة محادثات العملاء.
@@ -195,12 +202,28 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	Route::get('/campaigns/options', [App\Http\Controllers\Api\MobileCampaignController::class, 'options']);
 	Route::get('/campaigns/templates/{uuid}', [App\Http\Controllers\Api\MobileCampaignController::class, 'template']);
 	Route::get('/campaigns/media-history', [App\Http\Controllers\Api\MobileCampaignController::class, 'mediaHistory']);
+	Route::get('/campaigns/recipients', [App\Http\Controllers\Api\MobileCampaignController::class, 'recipients']);
+	Route::get('/campaigns/recipients/ids', [App\Http\Controllers\Api\MobileCampaignController::class, 'recipientIds']);
 	Route::delete('/campaigns/media-history/{uuid}', [App\Http\Controllers\Api\MobileCampaignController::class, 'destroyMediaHistory']);
 	Route::post('/campaigns', [App\Http\Controllers\Api\MobileCampaignController::class, 'store']);
 	Route::get('/campaigns/{uuid}', [App\Http\Controllers\Api\MobileCampaignController::class, 'show']);
 	Route::get('/campaigns/{uuid}/logs', [App\Http\Controllers\Api\MobileCampaignController::class, 'logs']);
 	Route::post('/campaigns/{uuid}/resend-failed', [App\Http\Controllers\Api\MobileCampaignController::class, 'resendFailed']);
 	Route::delete('/campaigns/{uuid}', [App\Http\Controllers\Api\MobileCampaignController::class, 'destroy']);
+
+	// قوالب تيليجرام والبريد المحفوظة — كالويب: لكل أعضاء المنشأة. صور البريد
+	// قبل {channel}/{uuid} وإلا التقطها التعديل.
+	Route::get('/channel-templates/{channel}', [App\Http\Controllers\Api\MobileChannelTemplateController::class, 'index'])
+		->whereIn('channel', \App\Models\ChannelTemplate::CHANNELS);
+	Route::post('/channel-templates/email/images', [App\Http\Controllers\Api\MobileChannelTemplateController::class, 'uploadImage']);
+	Route::post('/channel-templates/{channel}', [App\Http\Controllers\Api\MobileChannelTemplateController::class, 'store'])
+		->whereIn('channel', \App\Models\ChannelTemplate::CHANNELS);
+	Route::get('/channel-templates/{channel}/{uuid}', [App\Http\Controllers\Api\MobileChannelTemplateController::class, 'show'])
+		->whereIn('channel', \App\Models\ChannelTemplate::CHANNELS);
+	Route::post('/channel-templates/{channel}/{uuid}', [App\Http\Controllers\Api\MobileChannelTemplateController::class, 'update'])
+		->whereIn('channel', \App\Models\ChannelTemplate::CHANNELS);
+	Route::delete('/channel-templates/{channel}/{uuid}', [App\Http\Controllers\Api\MobileChannelTemplateController::class, 'destroy'])
+		->whereIn('channel', \App\Models\ChannelTemplate::CHANNELS);
 
 	// الفريق — للمالك والمدير. قبول الدعوة يبقى من رابط البريد في المتصفّح.
 	Route::get('/team', [App\Http\Controllers\Api\MobileTeamController::class, 'index']);

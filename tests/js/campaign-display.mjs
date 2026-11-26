@@ -2,7 +2,7 @@
  * عرض حملة لا تحمل قالب واتساب: القائمة والصفحة كانتا تسقطان مع أوّل
  * حملة تيليجرام (template = null، metadata = "[]").
  */
-import { campaignTemplateLabel, isWhatsappCampaign, parseMessagePayload, parseTemplateMetadata, tracksDelivery } from '../../resources/js/Composables/campaignDisplay.js'
+import { campaignRecipients, campaignTemplateLabel, isWhatsappCampaign, parseMessagePayload, parseTemplateMetadata, tracksDelivery } from '../../resources/js/Composables/campaignDisplay.js'
 
 let checks = 0
 const fail = []
@@ -43,6 +43,17 @@ is(parseMessagePayload({ text: 'كائن', media: { url: 'u' } }).media, { url: 
 is(parseTemplateMetadata('[]'), {}, 'مصفوفة فارغة لا تُسقط المعاينة')
 is(parseTemplateMetadata('{"header":{"format":"TEXT"}}'), { header: { format: 'TEXT' } }, 'metadata سليمة')
 is(parseTemplateMetadata('{'), {}, 'JSON تالف')
+
+// ------------------------------------- المستلمون في صفحة الحملة
+
+// PDO يُرجع الأعداد أرقاماً: المقارنة القديمة بالنصّ '0' كانت تُظهر «الكل» فارغاً.
+is(campaignRecipients({ audience: 'group', contact_group_id: 0 }), { kind: 'all' }, 'الكل برقم 0')
+is(campaignRecipients({ contact_group_id: '0' }), { kind: 'all' }, 'الكل بنصّ "0" والحملة القديمة بلا audience')
+is(campaignRecipients({ audience: 'group', contact_group_id: 7, contact_group: { name: 'VIP' } }), { kind: 'group', name: 'VIP' }, 'المجموعة باسمها')
+is(campaignRecipients({ audience: 'group', contact_group_id: 7, contact_group: null }), { kind: 'group', name: '' }, 'مجموعة حُذفت')
+is(campaignRecipients({ audience: 'contacts', contact_group_id: -1, selected_contacts_count: 12 }), { kind: 'contacts', count: 12 }, 'جهات اتصال محددة بعددها')
+is(campaignRecipients({ audience: 'contacts', contact_group_id: -1 }), { kind: 'contacts', count: 0 }, 'المحددة بلا عدد')
+is(campaignRecipients(null), { kind: 'group', name: '' }, 'بلا حملة')
 
 if (fail.length) {
     console.error(fail.join('\n'))

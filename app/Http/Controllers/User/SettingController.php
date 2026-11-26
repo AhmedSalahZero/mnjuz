@@ -12,6 +12,7 @@ use App\Models\Organization;
 use App\Models\Setting;
 use App\Models\Team;
 use App\Models\Template;
+use App\Services\Chat\AgentsBusyNotice;
 use App\Services\ContactFieldService;
 use App\Services\OrganizationContextService;
 use App\Services\UserAccountDeletionService;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
 use Validator;
 use App\Services\ActivityLogger;
+use App\Services\CampaignSendPace;
 use App\Services\ContactPlaceholderService;
 
 class SettingController extends BaseController
@@ -45,15 +47,28 @@ class SettingController extends BaseController
             ->select(['uuid as value', 'name as label'])
             ->get()->toArray();
 			$data['templates'] = $messageTemplates;
+			// قالب التحقّق يستعمل نموذج الحملة: حقول جهة الاتصال في «ديناميكي».
+			$data['contactFieldOptions'] = \App\Services\TemplateDynamicFields::customFields((int) $organizationId);
 		
             $data['countries'] = config('formats.countries');
             $data['sounds'] = config('sounds');
             $data['modules'] = Addon::get();
             $contactModel = new Contact;
             $data['contactGroups'] = $contactModel->getAllContactGroups($organizationId);
+            $data['campaignSendPace'] = $this->campaignSendPace($data['settings']);
             $data = array_merge($data, $this->leaveOrganizationInertiaProps($organizationId));
             return Inertia::render('User/Settings/General', $data);
         }
+    }
+
+    /** استهلاك الباقة: الرسائل والحملات في شهر الاشتراك الحالي، والباقي إجمالاً. */
+    public function usage(Request $request)
+    {
+        return Inertia::render('User/Settings/Usage', [
+            'title' => __('Plan usage'),
+            'usage' => \App\Services\Subscription\PlanUsage::summary((int) $this->webCurrentOrganizationId()),
+            'modules' => Addon::get(),
+        ]);
     }
 
     public function mobileView(Request $request){
@@ -69,9 +84,20 @@ class SettingController extends BaseController
         $data['settings'] = Organization::where('id', $organizationId)->first();
         $data['modules'] = Addon::get();
         $data['contactGroups'] = $contactModel->getAllContactGroups($organizationId);
+        $data['campaignSendPace'] = $this->campaignSendPace($data['settings']);
         $data = array_merge($data, $this->leaveOrganizationInertiaProps($organizationId));
 
         return Inertia::render('User/Settings/General', $data);
+    }
+
+    /**
+     * «المدة بين كل 10 جهات اتصال» بقيمتها الافتراضية من الخادم، فلا تكرّرها الصفحة.
+     *
+     * @return array{minutes: int, group_size: int, max_minutes: int}
+     */
+    private function campaignSendPace(?Organization $organization): array
+    {
+        return CampaignSendPace::settings(json_decode((string) $organization?->metadata, true) ?: []);
     }
 
     public function leaveCurrentOrganization(Request $request, OrganizationContextService $organizationContext)
@@ -246,6 +272,27 @@ class SettingController extends BaseController
         }
     }
 
+    /**
+     * كارت «كل الموظفين مشغولون» في Ticket.vue. الرسالة كما حُفظت (فارغة إن لم
+     * يكتب التاجر شيئاً)، والنص الافتراضي وحده يُعرض placeholder: لو مُلئت به
+     * الخانة لحُفظ نصّاً للتاجر مع أول حفظ للصفحة.
+     *
+     * @return array{active: bool, message: string, default_message: string, max_open: int, max_open_limit: int, window_minutes: int}
+     */
+    private function busyNoticeProps(?Organization $organization): array
+    {
+        $settings = AgentsBusyNotice::settings(json_decode((string) $organization?->metadata, true) ?: []);
+
+        return [
+            'active' => $settings['active'],
+            'message' => $settings['message'],
+            'default_message' => AgentsBusyNotice::DEFAULT_MESSAGE,
+            'max_open' => $settings['max_open'],
+            'max_open_limit' => AgentsBusyNotice::MAX_OPEN_LIMIT,
+            'window_minutes' => AgentsBusyNotice::ACTIVE_WINDOW_MINUTES,
+        ];
+    }
+
     public function tickets(Request $request){
         if ($request->isMethod('get')) {
             $contactFieldService = new ContactFieldService(session()->get('current_organization'));
@@ -265,8 +312,16 @@ class SettingController extends BaseController
                     json_decode((string) ($settings?->metadata ?? ''), true)
                 ),
                 'alwaysWideComposer' => (bool) $settings?->getAlwaysWideChatComposer(),
+                'busyNotice' => $this->busyNoticeProps($settings),
             ]);
         } else if($request->isMethod('post')) {
+            // حقول «كل الموظفين مشغولون» وحدها؛ صفحة قديمة لا ترسلها فلا تُفحص.
+            $busyNotice = $request->validate([
+                'busy_notice_active' => 'sometimes|boolean',
+                'busy_notice_message' => 'sometimes|nullable|string|max:' . AgentsBusyNotice::MESSAGE_MAX_LENGTH,
+                'busy_notice_max_open' => 'sometimes|integer|min:1|max:' . AgentsBusyNotice::MAX_OPEN_LIMIT,
+            ]);
+
             $currentOrganizationId = session()->get('current_organization');
             $organizationConfig = Organization::where('id', $currentOrganizationId)->first();
     
@@ -303,6 +358,18 @@ class SettingController extends BaseController
             // صندوق الكتابة الكبير دائماً. بنفس الحذر: لا يُكتب إلا إن أُرسل.
             if ($request->has('always_wide_composer')) {
                 $metadataArray['chat']['always_wide_composer'] = $request->boolean('always_wide_composer');
+            }
+
+            // رسالة «كل الموظفين مشغولون»: يُكتب ما أُرسل وحده، كالخيارين أعلاه.
+            // والصفحة ترسل حقولها مع كل مفتاح، فمنشأة لم تفعّلها قطّ لا يُكتب لها
+            // شيء: وجود الإعداد يجعل تقرير الأداء يقرأ metadata الرسائل الآلية.
+            $busyNoticeExists = is_array($metadataArray['tickets']['busy_notice'] ?? null);
+            if ($busyNoticeExists || !empty($busyNotice['busy_notice_active'])) {
+                $busyNoticeChanges = [];
+                foreach ($busyNotice as $field => $value) {
+                    $busyNoticeChanges[substr($field, strlen('busy_notice_'))] = $value;
+                }
+                $metadataArray = AgentsBusyNotice::applyChanges($metadataArray, $busyNoticeChanges);
             }
 
             $updatedMetadataJson = json_encode($metadataArray);

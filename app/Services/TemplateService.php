@@ -7,6 +7,7 @@ use App\Models\Organization;
 use App\Models\Template;
 use App\Services\Carousel\CarouselDefinition;
 use App\Services\Carousel\CarouselTemplateCreator;
+use App\Services\LocationRequest\TemplateLocationButton;
 use App\Services\WhatsappService;
 use Illuminate\Http\Request;
 
@@ -108,17 +109,26 @@ class TemplateService
 
     private function getTemplateDetailResponse(Request $request, $uuid)
     {
+        // بالمنشأة لا بالـ uuid وحده: كان مستخدم أيّ منشأة يقرأ قالب غيرها
+        // كاملاً. وما ليس لها كغير الموجود: 404، كقوالب القنوات الأخرى.
+        $template = Template::where('uuid', $uuid)
+            ->where('organization_id', $this->organizationId)
+            ->first();
+
+        if ($template === null) {
+            abort(404);
+        }
+
         if ($request->expectsJson()) {
-            $row = Template::where('uuid', $uuid)->where('deleted_at', null)->first();
-            return response()->json($row);
+            return response()->json($template);
         }
 
         $data['languages'] = config('languages');
-        $data['template'] = Template::where('uuid', $uuid)->first();
+        $data['template'] = $template;
 
         // محرّر القوالب لا يعرف البطاقات، وحفظه كان سيرسل القالب إلى Meta
         // بلا مكوّن CAROUSEL.
-        if ($data['template'] && CarouselDefinition::isCarousel($data['template']->metadata)) {
+        if (CarouselDefinition::isCarousel($data['template']->metadata)) {
             return redirect('/templates')->with('status', [
                 'type' => 'error',
                 'message' => __('Carousel templates cannot be edited. Create a new template instead.'),
@@ -155,7 +165,12 @@ class TemplateService
                 return (new CarouselTemplateCreator($this->whatsappService, (int) $this->organizationId))->create($request);
             }
 
-            return $this->whatsappService->createTemplate($request);
+            $location = TemplateLocationButton::fromRequestButtons($request->input('buttons'), $request->input('category'));
+            if ($location['error'] !== null) {
+                return $this->locationButtonRefusal($location);
+            }
+
+            return $this->whatsappService->createTemplate($request, $location['config']);
         }
     }
 
@@ -183,7 +198,24 @@ class TemplateService
             return response()->json(['success' => false,'message'=>'Some required fields have not been filled','errors'=>$validator->messages()->get('*')]);
         }
 
-        return $this->whatsappService->updateTemplate($request, $uuid);
+        $location = TemplateLocationButton::fromRequestButtons($request->input('buttons'), $request->input('category'));
+        if ($location['error'] !== null) {
+            return $this->locationButtonRefusal($location);
+        }
+
+        return $this->whatsappService->updateTemplate($request, $uuid, $location['config']);
+    }
+
+    /**
+     * زرّ «طلب الموقع» مخالف: يُرفض قبل أي طلب إلى Meta، بشكل ردّ
+     * التحقّق نفسه أعلاه.
+     */
+    private function locationButtonRefusal(array $location)
+    {
+        return response()->json([
+            'success' => false,
+            'message' => __($location['error'], $location['params']),
+        ]);
     }
 
     public function deleteTemplate($uuid)

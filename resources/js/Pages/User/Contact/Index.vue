@@ -42,9 +42,16 @@
       </div>
       <div class="md:w-[70%] bg-cover md:h-[100vh] md:overflow-y-hidden">
         <div v-if="contact">
+          <!--
+            الشريط (h-20) مكان pt-20 الذي كان داخل ContactInfo، وارتفاع
+            ContactInfo ينقص بقدره (كان h-screen شاملاً الهامش): الطول كما كان.
+          -->
+          <ContactMarketingStatus
+            v-if="!editContact"
+            :contact="contact" />
           <ContactInfo
             v-if="!editContact"
-            class="pt-20"
+            style="height: calc(100vh - 5rem)"
             :isAgent="props.isAgent"
             :encryptContactsForAgents="props.encryptContactsForAgents"
             :contact="contact"
@@ -108,6 +115,7 @@
 import ContactForm from '@/Components/ContactComponents/CreateForm.vue'
 import ContactImportModal from '@/Components/ContactImportModal.vue'
 import ContactInfo from '@/Components/ContactInfo.vue'
+import ContactMarketingStatus from '@/Components/ContactMarketingStatus.vue'
 import ContactTable from '@/Components/Tables/ContactTable.vue'
 import { Link, router } from '@inertiajs/vue3'
 import { ref } from 'vue'

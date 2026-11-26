@@ -121,10 +121,13 @@ class CreateCampaignLogsJob implements ShouldQueue
         // قبِلَته الشاشة عمّا يجده المُرسِل.
         // القناة جزء من السؤال: المجموعة الواحدة قد تجمع عملاء واتساب
         // وتيليجرام، وحملة واتساب لا تُرسَل إلى من لا رقم له.
+        // وحملة «جهات اتصال محددة» تُسأل بقائمتها: null لحملة المجموعة،
+        // والقائمة الفارغة لا أحد — لا «الكل».
         return CampaignAudienceService::query(
             (int) $campaign->organization_id,
             $campaign->contact_group_id,
-            $campaign->channel ?? \App\Services\Messaging\Channel::DEFAULT
+            $campaign->channel ?? \App\Services\Messaging\Channel::DEFAULT,
+            $campaign->recipientContactIds()
         )->get();
     }
 

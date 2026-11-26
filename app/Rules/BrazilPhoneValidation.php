@@ -50,6 +50,6 @@ class BrazilPhoneValidation implements Rule
      */
     public function message()
     {
-        return 'The :attribute field must be a valid phone number.';
+        return __('The :attribute field must be a valid phone number.');
     }
 } 

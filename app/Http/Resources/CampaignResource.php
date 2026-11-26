@@ -35,7 +35,10 @@ class CampaignResource extends JsonResource
             'contacts_count' => $this->contactsCount(),
             'delivery_count' => $this->deliveryCount(),
             'read_count' => $this->readCount(),
-            'contact_group_count' => $this->contact_group_id == 0 ? $totalContacts : $this->contactGroupCount(),
+            // مقام النسب قبل أن تُنشأ السجلّات: المختارون لحملة «جهات اتصال محددة».
+            'contact_group_count' => $this->targetsSelectedContacts()
+                ? $this->selectedContactsCount()
+                : ($this->contact_group_id == 0 ? $totalContacts : $this->contactGroupCount()),
             // Add other attributes as needed...
         ];
     }

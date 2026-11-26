@@ -80,6 +80,16 @@ class ProcessSingleCampaignLogJob implements ShouldQueue
                 return null;
             }
 
+            // انسحب من التسويق بعد إنشاء السجلّ: ضغط «إيقاف» على حملة سابقة، أو
+            // أوقفه التاجر. السجلّات تُكتب مرّة وتُرسل على مدى ساعات أو أيام،
+            // فالفحص هنا لا عند إنشائها وحده. القراءة داخل المعاملة: العلامة حالية.
+            if (app(\App\Services\MarketingOptOut::class)->blocksCampaignSend($contact, $log->campaign)) {
+                $retryService->closeOptedOutLog($log, $retryService->resolveAttemptNumber($log));
+                $closedWithoutSendingCampaignId = (int) $log->campaign_id;
+
+                return null;
+            }
+
             $attemptInfo = $retryService->resolveAttemptNumber($log);
             $attempt = $retryService->claimAttempt(
                 $log,

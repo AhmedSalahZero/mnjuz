@@ -579,7 +579,10 @@ GET /api/v1/settings/general
       "enable_resend": true,
       "resend_intervals": [5, 30],
       "move_failed_contacts_to_group": true,
-      "failed_campaign_group": "9f1c2e40-7a11-4a3e-9d2b-1b7c5e8a4d30"
+      "failed_campaign_group": "9f1c2e40-7a11-4a3e-9d2b-1b7c5e8a4d30",
+      "send_pause_minutes": 2,
+      "send_pause_group_size": 10,
+      "send_pause_max_minutes": 60
     },
     "support": { "ticket_form_url": "https://support.example.com/new" },
     "auth_template": {
@@ -616,6 +619,10 @@ GET /api/v1/settings/general
 `timezones` و`sounds` قوائم الاختيار الجاهزة، فلا تحتاج استدعاءً آخر. **كلّ عنصر فيهما كائن `{value, label}` لا نصّ**: اعرض `label` وأرسل `value`.
 
 و`notifications.tone` قيمته أحد `sounds[].value` — مسار ملف مثل `/sounds/message-pop-alert.mp3`، لا اسم مختصر.
+
+**`campaigns.send_pause_minutes`** مدة الانتظار بالدقائق بين كل `send_pause_group_size` جهات اتصال في الحملة: تُرسل الحملة إلى 10، ثم تنتظر المدة، ثم العشر التالية. **`0` (الافتراضي) يعني الإرسال دون انتظار.** الانتظار للقناة لا للحملة: حملتا واتساب تعملان معاً تتقاسمان الإيقاع، وقناة أخرى لا تنتظر.
+
+`send_pause_group_size` و`send_pause_max_minutes` **للقراءة فقط**: بهما تكتب نصّ الحقل («بين كل 10 جهات اتصال») وحدّه الأعلى، فلا تُثبّتهما في التطبيق.
 
 **`contact_groups`** بدائل `campaigns.failed_campaign_group` — بها ترسم قائمة اختيار «مجموعة الحملات الفاشلة».
 
@@ -661,6 +668,26 @@ POST /api/v1/settings/general
 سبب استثناء الاسم والعنوان: تغييرهما يُزامَن مع منصّة الفوترة وله أثر محاسبي.
 
 مثال على الإرسال الجزئي: إرسال `notifications.tone` وحده يغيّر النغمة ويُبقي `volume` كما هو.
+
+### مدة الانتظار بين دفعات الحملات
+
+```
+POST /api/v1/settings/general
+{ "campaigns": { "send_pause_minutes": 3 } }
+```
+
+**قواعده**
+
+| الحالة | ما يحدث |
+|---|---|
+| عدد صحيح من `0` إلى `send_pause_max_minutes` (60) | يُحفظ، ويسري على الحملات الجارية من الدفعة التالية |
+| `0` | الإرسال دون انتظار |
+| سالب، أكبر من 60، كسر، أو نصّ | **400** والخطأ في `errors["campaigns.send_pause_minutes"]` |
+| إرسال `send_pause_minutes` وحده | بقيّة `campaigns` (إعادة المحاولة ومجموعة الفاشلة) تبقى كما هي |
+| إرسال `send_pause_group_size` أو `send_pause_max_minutes` | يُتجاهلان — للقراءة فقط |
+| الموظّف | **403** — يقرأ ولا يعدّل |
+
+**في التطبيق:** حقل رقميّ في قسم الحملات من الإعدادات العامّة، عنوانه «مدة الانتظار بين كل {send_pause_group_size} جهات اتصال (بالدقائق)»، وقيمته الأولى `send_pause_minutes`. شاشة إنشاء الحملة لا تتغيّر.
 
 ### قالب المصادقة
 
@@ -756,6 +783,80 @@ POST /api/v1/settings/working-hours
 
 ---
 
+## 5-ب) رسالة «كل الموظفين مشغولون»
+
+رسالة يكتبها التاجر وتصل العميل حين يبدأ كلامًا جديدًا وكل موظف **متصل** عنده `max_open` محادثة نشطة أو أكثر، أو لا يكون أحد متصلًا. هي نفس الكارت في «إعدادات التذاكر» على الويب. **مطفأة افتراضيًا.**
+
+- **كلام جديد**: محادثة جديدة، أو محادثة مغلقة عادت، أو محادثة مفتوحة كتب فيها العميل ولم يكتب هو ولا أي موظف خلال الـ 60 دقيقة قبل رسالته (ومنها أول رسالة منه بعد حملة). تُقاس من وقت رسالته نفسها.
+- **«موظف كتب»**: رسالة وصلت العميل من موظف على المنصة (الويب أو التطبيق)، أو من تطبيق واتساب للأعمال على جوال التاجر. لا تُحسب الحملات ولا الـ flow ولا مفتاح الـ API ولا الرد الآلي ولا المساعد، ولا رسالة فشل إرسالها (`failed`).
+- **ما ليس كلامًا لا يُحسب**: التفاعل (👍)، وتعديل رسالة أو حذفها، وإشعارات واتساب، وضغطة زرّ «طلب الموقع» في قالب.
+- **المحادثة النشطة**: مفتوحة، مُسندة للموظف، وكتب فيها العميل خلال آخر `window_minutes` دقيقة (60). **المسندة وحدها تُحتسب**: ردّ الموظف دون إسناد لا يجعله مشغولًا، فمع الإسناد «إيقاف» أو «جميع الموظفين» تُرسل فقط حين لا يكون أحد متصلًا.
+- **المتصل**: من له نبضة حضور خلال آخر 90 ثانية، من الويب أو التطبيق (`POST /performance/heartbeat`).
+- تعمل **والتذاكر مفعّلة فقط**: إن كانت `ticketing_active` = `false` احفظ الإعداد عاديًا، واعرض للتاجر أنها لن تعمل حتى يفعّل التذاكر.
+- لا تُرسل خارج أوقات العمل (تكفي رسالة الدوام)، ولا بعد بلوغ حدّ الرسائل، ولا أكثر من مرة للعميل نفسه خلال ساعة.
+- القنوات: واتساب، والمحادثة المباشرة، وتيليجرام.
+
+**في المحادثة نفسها** تصل الرسالة للتطبيق كأي رسالة صادرة عادية: `NewChatEvent` على Pusher، وفي `list-messages-from-uuid-to-end(-v2)`، بـ `type: "outbound"` و`user: null` (بلا موظف، كرسالة الدوام). لا نوع جديد. فقط `metadata` فيها علامة إضافية `"busy_notice": true` (كعلامة `location_request`): التطبيق القديم يتجاهلها، والأحدث يقدر يميّز بها الرسالة لو أراد.
+
+### القراءة
+
+```
+GET /api/v1/settings/busy-notice
+```
+
+**شروط الاستخدام**
+
+| الشرط | القيمة |
+|---|---|
+| من يستطيع | الجميع |
+| شرط الباقة | لا يوجد |
+| المعاملات | لا يوجد |
+| الأخطاء | `404` لا منشأة مختارة |
+
+```json
+{
+  "statusCode": 200,
+  "success": true,
+  "message": null,
+  "data": {
+    "active": false,
+    "message": "",
+    "default_message": "نظراً لانشغال جميع موظفينا بخدمة عملاء آخرين، سنتواصل معك قريباً.",
+    "max_open": 1,
+    "max_open_limit": 50,
+    "window_minutes": 60,
+    "ticketing_active": true
+  }
+}
+```
+
+- `message` هو نصّ التاجر كما حُفظ، وقد يكون **فارغًا**. حينها يصل العميل `default_message`، فاعرضه placeholder في خانة النص.
+- `max_open_limit` و`window_minutes` من الخادم: لا تكتبهما ثابتين في التطبيق.
+
+### الحفظ
+
+```
+POST /api/v1/settings/busy-notice
+{
+  "active": true,
+  "message": "أهلاً {first_name}، كل موظفينا مشغولون الآن وسنعود إليك قريباً",
+  "max_open": 3
+}
+```
+
+**شروط الاستخدام**
+
+| الشرط | القيمة |
+|---|---|
+| من يستطيع | `owner` · `manager` — الموظّف يتلقّى **403** |
+| شرط الباقة | لا يوجد |
+| الحقول | كلها اختيارية، ويُحفظ **المُرسَل وحده**: `active` (boolean، ويُقبل `"true"`/`"false"` في multipart؛ `null` يُرفض بـ 400) · `message` (نص أو `null`، 4096 حرفًا كحدّ أقصى؛ الفارغ = النص الافتراضي) · `max_open` (عدد صحيح من 1 إلى 50) |
+| الأخطاء | `403` صلاحية · `400` قيمة غير صالحة، ومعها `errors` |
+
+الرد نفس شكل القراءة بعد الحفظ. حقول جهة الاتصال مثل `{first_name}` تعمل في النص (قائمتها من `GET /settings/placeholders`).
+
+---
+
 ## 6) الأتمتة الأساسية (الردود الجاهزة)
 
 ردٌّ يُرسل تلقائيًا حين تطابق رسالة العميل كلمة محدَّدة.
@@ -795,7 +896,10 @@ DELETE /api/v1/automation/basic/{uuid}
 | الحقل | القيم |
 |---|---|
 | `match_criteria` | `exact match` أو `contains` |
-| `response_type` | **`text` فقط في هذه النسخة** |
+| `response_type` | `text` أو `location_request` (طلب موقع العميل — جديد) |
+| `response` | النصّ، حتى 4096 حرفاً لـ `text` و**1024** لـ `location_request` (حدّ Meta) |
+
+`location_request`: يرسل الردّ للعميل رسالة «شاركنا موقعك» وتحتها زرّ «إرسال الموقع» من واتساب، و`response` هو نصّ الرسالة (يقبل المتغيّرات). يُحفظ بشكل الويب نفسه، فالردّ الذي أنشأه الويب بهذا النوع يظهر ويُعدَّل من التطبيق. نصّ أطول من 1024 يُرفض بـ **400** على `errors.response`.
 
 الصورة والصوت يحتاجان رفع ملف ولم يُدرجا بعد. الردود القديمة التي نوعها صورة أو صوت **تظهر في القائمة** بنوعها و`response = null` — اعرضها للقراءة ولا تفتحها للتحرير.
 
@@ -845,6 +949,38 @@ GET /api/v1/settings/placeholders
 
 ---
 
+## 8) استهلاك الباقة
+
+للمالك والمدير (الموظّف `403`). نفس ما تعرضه صفحة «استهلاك الباقة» في إعدادات الويب.
+
+```
+GET /api/v1/settings/usage
+```
+
+```json
+{
+  "data": {
+    "plan": { "name": "Start", "status": "active", "is_active": true, "valid_until": "2027-11-15T10:30:00+03:00" },
+    "cycle": { "start": "2026-11-15T10:30:00+03:00", "end": "2026-12-15T10:30:00+03:00" },
+    "limits": [
+      { "key": "messages", "period": "monthly", "used": 5, "limit": 60000, "remaining": 59995, "resets_at": "2026-12-15T10:30:00+03:00" },
+      { "key": "campaigns", "period": "monthly", "used": 3, "limit": 1000, "remaining": 997, "resets_at": "2026-12-15T10:30:00+03:00" },
+      { "key": "contacts", "period": "total", "used": 4, "limit": null, "remaining": null, "resets_at": null },
+      { "key": "users", "period": "total", "used": 1, "limit": 4, "remaining": 3, "resets_at": null },
+      { "key": "automated_replies", "period": "total", "used": 0, "limit": null, "remaining": null, "resets_at": null }
+    ]
+  }
+}
+```
+
+- الرسائل والحملات **شهرية** من تاريخ الدفع، والباقي إجمالي. `limit: null` = بلا حدّ.
+- الدفع والاشتراك ساري (ترقية، تجديد مبكر، أو شراء الباقة نفسها) يبدأ شهراً جديداً يحمل ما استُهلك فوق نصيب الأيام التي مضت، فقد لا يبدأ `used` من صفر. التفاصيل في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).
+- `resets_at: null` أيضاً حين لا يبقى الاشتراك سارياً حتى موعد التصفير (لا تصفير بلا تجديد).
+- التواريخ ISO 8601 بتوقيت المنشأة.
+- عند بلوغ حدّ الرسائل ترفض نقاط الإرسال بـ `403` ومعه `"code": "message_limit_reached"`. التفاصيل في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).
+
+---
+
 ## ملخّص النقاط
 
 | # | النقطة | الصلاحية |
@@ -890,11 +1026,26 @@ GET /api/v1/settings/placeholders
 | 34 | `POST /settings/webchat/rotate-key` | owner · manager + إضافة Web Chat |
 | 35 | `POST /settings/webchat/faqs` · `POST /settings/webchat/faqs/{id}` · `DELETE /settings/webchat/faqs/{id}` · `POST /settings/webchat/faqs/reorder` | owner · manager + إضافة Web Chat |
 
+**استهلاك الباقة والحملات وقوالب القنوات (٢٤ نوفمبر)** — موثّقة في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md):
+
+| # | النقطة | الصلاحية |
+|---|---|---|
+| 36 | `GET /settings/usage` | owner · manager |
+| 37 | `GET /channel-templates/{telegram\|email}` · `GET /channel-templates/{channel}/{uuid}` | الكل |
+| 38 | `POST /channel-templates/{channel}` · `POST /channel-templates/{channel}/{uuid}` · `DELETE /channel-templates/{channel}/{uuid}` · `POST /channel-templates/email/images` | الكل · اشتراك فعّال |
+
+**رسالة «كل الموظفين مشغولون» (٢٥ نوفمبر)** — القسم [5-ب](#5-ب-رسالة-كل-الموظفين-مشغولون):
+
+| # | النقطة | الصلاحية |
+|---|---|---|
+| 39 | `GET /settings/busy-notice` | الكل |
+| 40 | `POST /settings/busy-notice` | owner · manager |
+
 ---
 
 ## ملاحظات للتنفيذ
 
-**403 ليست خطأ برمجيًا.** تعني إمّا أن الصلاحية لا تسمح، أو أن الباقة لا تتضمّن الميزة. اعرض `message` كما هو — نصّه مترجم وجاهز.
+**403 ليست خطأ برمجيًا.** تعني إمّا أن الصلاحية لا تسمح، أو أن الباقة لا تتضمّن الميزة، أو (مع `code: "message_limit_reached"`) أن المنشأة بلغت حدّ رسائل شهرها. اعرض `message` كما هو — نصّه مترجم وجاهز.
 
 **عزل المنشأة مضمون في كل نقطة.** بيانات منشأة أخرى لا تظهر ولا تُعدَّل ولو عُرف معرّفها، وتعود 404 لا 403 كي لا يُستدلّ على وجودها.
 

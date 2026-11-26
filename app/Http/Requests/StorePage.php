@@ -44,9 +44,9 @@ class StorePage extends FormRequest
     public function messages(): array
     {
         return [
-            'name.required' => 'The name field is required.',
-            'name.unique' => 'The name has already been taken.',
-            'content.required' => 'The content field is required for PUT requests.',
+            'name.required' => __('The name field is required.'),
+            'name.unique' => __('The name has already been taken.'),
+            'content.required' => __('The content field is required for PUT requests.'),
         ];
     }
 }

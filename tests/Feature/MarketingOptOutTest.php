@@ -308,6 +308,48 @@ class MarketingOptOutTest extends TestCase
         );
     }
 
+    /**
+     * الإزالة من المجموعات والعلامة خطوة واحدة: فشلُ كتابة العلامة كان يترك
+     * جهة الاتصال منزوعةً من كل مجموعاتها وغير معلَّمة، فتصلها حملة «الكل»
+     * بلا أثر يدلّ على ما جرى (executeAction يبتلع الاستثناء).
+     */
+    public function test_the_opt_out_is_atomic(): void
+    {
+        $group = $this->group('VIP');
+        $contact = $this->contact('Ahmed');
+        $contact->contactGroups()->attach($group->id);
+
+        $this->app->bind(\App\Services\MarketingOptOut::class, fn () => new class extends \App\Services\MarketingOptOut {
+            protected function markOptedOut(array $ids, $at): void
+            {
+                throw new \RuntimeException('database went away');
+            }
+        });
+
+        $result = (new ActionExecutionService($contact->organization_id))->executeAction('remove_from_group', [], $contact);
+
+        $this->assertFalse((bool) $result);
+        $this->assertSame([$group->id], $contact->fresh()->contactGroups->pluck('id')->all(), 'groups were removed although the opt-out was not saved');
+        $this->assertNull($contact->fresh()->marketing_opted_out_at);
+    }
+
+    /** الدليل يصف ما يفعله الإجراء اليوم، ويشير إلى اختبارات موجودة. */
+    public function test_the_actions_readme_matches_the_behaviour(): void
+    {
+        $readme = file_get_contents(base_path('modules/FlowBuilder/README_ACTIONS.md'));
+        preg_match('/### 2\. Remove from Group.*?(?=\n### )/s', $readme, $section);
+
+        $this->assertNotEmpty($section, 'section 2 is missing');
+        $this->assertStringNotContainsString('`group_id` (required)', $section[0]);
+        $this->assertStringContainsString('marketing_opted_out_at', $section[0]);
+
+        preg_match_all('#`(tests/[^`]+\.php)`#', $readme, $paths);
+        $this->assertNotEmpty($paths[1]);
+        foreach ($paths[1] as $path) {
+            $this->assertFileExists(base_path($path));
+        }
+    }
+
     /** واجهة العقدة لا تعرض منتقي مجموعات بعد اليوم. */
     public function test_the_node_ui_no_longer_asks_for_a_group(): void
     {

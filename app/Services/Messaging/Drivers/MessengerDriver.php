@@ -47,7 +47,8 @@ class MessengerDriver extends MetaDriver
                 'audio' => 25 * 1024 * 1024,
                 'document' => 25 * 1024 * 1024,
             ],
-            campaigns: true,
+            // لا حملات جديدة (CampaignChannels::creatable)؛ القائمة تكمل إرسالها.
+            campaigns: false,
         );
     }
 

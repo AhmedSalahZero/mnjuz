@@ -668,6 +668,8 @@ class ChatService
                     'is_favorite',
                     'metadata',
                     'address',
+                    // آخر موقع شاركه العميل: صفّ «آخر موقع مُشارَك» في البطاقة.
+                    'location',
                     'avatar',
                     'ai_assistance_enabled',
                     'last_inbound_chat_created_at',
@@ -758,6 +760,8 @@ class ChatService
                     'contact' => $uuid ? self::contactPayloadForChatView($contact) : null,
                     'chatThread' => $uuid ? $initialMessages['messages'] : [],
                     'fields' => fn () => ContactField::where('organization_id', $this->organizationId)->where('deleted_at', null)->get(),
+                    // «ديناميكي» في إرسال قالب من المحادثة: حقول جهة الاتصال المخصّصة.
+                    'contactFieldOptions' => fn () => \App\Services\TemplateDynamicFields::customFields((int) $this->organizationId),
                     'locationSettings' => fn () => $this->getLocationSettings(),
                     'ticket' => $ticket,
                     'addon' => $aimodule,
@@ -795,6 +799,9 @@ class ChatService
             //    'state' => app()->environment(),
                 'settings' => $config,
                'templates' => $messageTemplates,
+                // فتح محادثة من القائمة طلبٌ جزئيّ يُبقي ما وصل هنا: القائمة
+                // تصل مع التحميل الأول كالقوالب.
+                'contactFieldOptions' => fn () => \App\Services\TemplateDynamicFields::customFields((int) $this->organizationId),
                 'status' => $request->status ?? 'all',
              //   'agents' => $agents,
                 'addon' => $aimodule,
@@ -2000,6 +2007,7 @@ class ChatService
                 'metadata',
                 'is_favorite',
                 'address',
+                'location',
                 'avatar',
                 'channel',
             ]),

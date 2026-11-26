@@ -37,7 +37,7 @@ class DocumentController extends BaseController
                 $phpWord = WordIOFactory::load($file->getPathname());
                 $content = $this->extractTextFromWord($phpWord);
             } else {
-                return redirect()->back()->withErrors(['file' => 'Unsupported file type.']);
+                return redirect()->back()->withErrors(['file' => __('Unsupported file type.')]);
             }
 
             DB::transaction(function () use ($organizationConfig, $organizationId, $request, $content) {

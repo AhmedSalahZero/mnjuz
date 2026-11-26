@@ -30,6 +30,12 @@ class Contact extends Model
      */
     protected $hidden = ['phone_active_key', 'channel_identifier_active_key'];
     protected $dates = ['deleted_at'];
+
+    /**
+     * آخر موقع شاركه العميل على واتساب (ContactSharedLocation) — يُقرأ مصفوفة.
+     * الكتابة بالاستعلام نصّاً جاهزاً، لا بإسناد مصفوفة عبر الموديل.
+     */
+    protected $casts = ['location' => 'array'];
     public $timestamps = false;
 
     /**

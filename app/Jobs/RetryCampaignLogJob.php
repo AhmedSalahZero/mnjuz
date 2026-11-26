@@ -54,10 +54,14 @@ class RetryCampaignLogJob implements ShouldQueue, ShouldBeUnique
     public function handle(): void
     {
         $retryService = app(CampaignRetryService::class);
-        $attemptNumber = $this->retryIndex + 2; // attempt 1 was the initial send
+
+        // حدّ رسائل الشهر: يُسأل قبل المعاملة كي لا يجري العدّ والسجلّ مقفل.
+        $limitReached = \App\Services\Subscription\CampaignMessageLimit::blocks(
+            \App\Models\Campaign::find(CampaignLog::whereKey($this->campaignLogId)->value('campaign_id'))
+        );
 
         // Phase 1 (TX): validate state, claim attempt slot, create retry row.
-        $claim = DB::transaction(function () use ($retryService, $attemptNumber) {
+        $claim = DB::transaction(function () use ($retryService, $limitReached) {
             $log = CampaignLog::with('campaign', 'contact')
                 ->where('id', $this->campaignLogId)
                 ->lockForUpdate()
@@ -100,9 +104,34 @@ class RetryCampaignLogJob implements ShouldQueue, ShouldBeUnique
                 return ['stop' => true, 'campaign_id' => $log->campaign_id];
             }
 
-            $attempt = $retryService->claimAttempt($log, $attemptNumber, true);
+            // الرقم الحرّ التالي لا retryIndex + 2: «إعادة إرسال الفاشل» اليدوية
+            // تأخذ رقماً من السلسلة نفسها (ProcessSingleCampaignLogJob)، فكان
+            // الرقم المحسوب محجوزاً فتتوقّف الإعادة بلا إرسال ولا جدولة، ويبقى
+            // السجلّ «ينتظر إعادة» والحملة «جارية» إلى الأبد. وتكرار هذه المهمّة
+            // نفسها يمنعه فحص existingRetries أعلاه.
+            $attemptNumber = $retryService->resolveAttemptNumber($log)['number'];
+
+            // انسحب بين الفشل والإعادة (تُجدول بعد ساعات): لا إعادة. لا صفّ
+            // CampaignLogRetry ولا زيادة في العدّاد، فلا شيء أُرسل.
+            if (app(\App\Services\MarketingOptOut::class)->blocksCampaignSend($log->contact, $log->campaign)) {
+                $retryService->closeOptedOutLog($log, ['number' => $attemptNumber, 'is_retry' => true]);
+
+                return ['stop' => true, 'campaign_id' => $log->campaign_id];
+            }
+
+            // نفد حدّ رسائل الشهر قبل موعد الإعادة: يُغلق بسببه ولا يُرسل.
+            if ($limitReached) {
+                $retryService->closeLimitReachedLog($log, ['number' => $attemptNumber, 'is_retry' => true]);
+
+                return ['stop' => true, 'campaign_id' => $log->campaign_id];
+            }
+
+            // تكرار هذه المهمّة نفسها أوقفه existingRetries أعلاه. فرقمٌ مأخوذ
+            // هنا أخذه كاتبٌ لا يقفل السجلّ في اللحظة نفسها (failed() مهمّةٍ
+            // أخرى): يُعاد حسابه مرّة، وإلّا وقفت الإعادة بلا إرسال ولا جدولة.
+            $attempt = $retryService->claimAttempt($log, $attemptNumber, true)
+                ?? $retryService->claimAttempt($log, $retryService->resolveAttemptNumber($log)['number'], true);
             if (!$attempt) {
-                // Already claimed by a previous (possibly half-completed) run.
                 return ['stop' => true, 'campaign_id' => $log->campaign_id];
             }
 
@@ -261,14 +290,24 @@ class RetryCampaignLogJob implements ShouldQueue, ShouldBeUnique
 
         $retryService = app(CampaignRetryService::class);
 
-        $retryService->recordAttempt(
-            $log,
-            $this->retryIndex + 2,
-            'failed',
-            'Queue job failed: ' . $exception->getMessage(),
-            null,
-            true
-        );
+        // محاولةٌ جديدة بالرقم الحرّ التالي، تُحجز بإدراجٍ كما تُحجز كل محاولة
+        // (claimAttempt: الفهرس الفريد يرفض رقماً سُبق إليه، فيُجرَّب التالي)،
+        // لا updateOrCreate يكتب فوق محاولة غيرها: retryIndex + 2 قد يكون رقم
+        // إعادةٍ يدوية، والرقم الحرّ قد تأخذه إعادةٌ يدوية في اللحظة نفسها. ولا
+        // تُمسّ محاولةٌ «جارية»: إعادة المهمّة بعد الحجز تقف عند existingRetries
+        // بلا رمي، فالجارية هنا لغيرها. ويبلغ Laravel هذا غالباً بعد رمياتٍ قبل
+        // الحجز، ونادراً بعد نتيجةٍ حُفظت ثم رمت المرحلة الرابعة (جدولة التالية):
+        // فتظهر محاولة «Queue job failed» بعد المحاولة الحقيقية، ولا تُمسّ تلك.
+        $reason = 'Queue job failed: ' . $exception->getMessage();
+
+        for ($try = 0; $try < 3; $try++) {
+            $attempt = $retryService->claimAttempt($log, $retryService->resolveAttemptNumber($log)['number'], true);
+
+            if ($attempt) {
+                $retryService->finalizeAttempt($attempt, 'failed', $reason, null);
+                break;
+            }
+        }
 
         if ($log->status === 'ongoing') {
             $log->status = 'failed';

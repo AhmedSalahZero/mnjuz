@@ -28,10 +28,22 @@ final class WhatsappErrorExplainer
     ];
 
     /**
+     * سجلّات حملةٍ أغلقها نظامنا بلا إرسال، وكودها نصّ (CAMPAIGN_SKIP_EXPLANATIONS
+     * في whatsappErrors.js). الرمز في App\Services\MarketingOptOut::FAILURE_CODE.
+     *
+     * @var array<string, string>
+     */
+    public const SKIP_EXPLANATIONS = [
+        'marketing_opted_out' => 'The contact opted out of marketing, so this campaign was not sent to them.',
+        // App\Services\Subscription\CampaignMessageLimit::FAILURE_CODE
+        'message_limit_reached' => "This month's message limit was reached before this message was sent. Resend the failed messages after the limit resets or after upgrading the plan.",
+    ];
+
+    /**
      * أوّل خطأ في حمولة سجلّ، أياً كان شكلها: سجلّ حالة (errors[])، أو ردّ
      * Graph API عند الرفض (data.error أو error).
      *
-     * @return array{code: ?int, title: string, message: string, details: string}|null
+     * @return array{code: ?int, key: string, title: string, message: string, details: string}|null
      */
     public static function first(mixed $payload): ?array
     {
@@ -55,6 +67,8 @@ final class WhatsappErrorExplainer
 
         return [
             'code' => is_numeric($code) ? (int) $code : null,
+            // الكود النصّي كما هو (marketing_opted_out)؛ الرقمي في code.
+            'key' => is_string($code) && !is_numeric($code) ? $code : '',
             'title' => (string) ($candidate['title'] ?? $candidate['error_user_title'] ?? ''),
             'message' => (string) ($candidate['message'] ?? $candidate['error_user_msg'] ?? ''),
             'details' => (string) ($candidate['error_data']['details'] ?? ''),
@@ -79,7 +93,9 @@ final class WhatsappErrorExplainer
             fn ($part) => trim($part) !== ''
         ))));
 
-        $known = $error['code'] !== null ? (self::EXPLANATIONS[$error['code']] ?? null) : null;
+        $known = $error['code'] !== null
+            ? (self::EXPLANATIONS[$error['code']] ?? null)
+            : (self::SKIP_EXPLANATIONS[$error['key']] ?? null);
 
         return [
             'code' => $error['code'],

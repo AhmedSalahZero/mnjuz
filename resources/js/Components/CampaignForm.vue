@@ -17,8 +17,11 @@ import FormInput from '@/Components/FormInput.vue'
 import FormSelect from '@/Components/FormSelect.vue'
 import WhatsappTemplate from '@/Components/WhatsappTemplate.vue'
 import CarouselCardsParameters from '@/Components/CarouselCardsParameters.vue'
+import CampaignContactPicker from '@/Components/CampaignContactPicker.vue'
+import { AUDIENCE_CONTACTS, AUDIENCE_GROUP, audienceRequestFields, groupOptions } from '@/Composables/campaignRecipients.js'
 import CarouselCardsStrip from '@/Components/Template/CarouselCardsStrip.vue'
 import { chosenHeaderPreviewSource } from '@/Composables/templateMediaPreview'
+import { withContactFields } from '@/Composables/templateDynamicFields.js'
 import {
 	buildCarouselCardParameters,
 	carouselPreviewCards,
@@ -34,6 +37,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { Link, useForm } from "@inertiajs/vue3"
 import 'vue3-toastify/dist/index.css'
 import { useTrans } from '@/Composables/useTrans'
+import { isLocationButton, locationButtonIndex } from '@/Composables/templateLocationButton.js'
 
 const trans = useTrans()
 
@@ -65,6 +69,17 @@ const props = defineProps({
 	organizationName: {
 		type: String,
 		default: '',
+	},
+	// أقصى عدد في «جهات اتصال محددة» (config campaigns.max_selected_contacts).
+	maxSelectedContacts: {
+		type: Number,
+		default: 5000,
+	},
+	// حقول جهة الاتصال المخصّصة (TemplateDynamicFields::customFields):
+	// [{id: 'field:<اسم الحقل>', label}] تُلحق بقائمة «ديناميكي».
+	contactFieldOptions: {
+		type: Array,
+		default: () => [],
 	},
 	contact: {
 		type: String,
@@ -137,8 +152,16 @@ const releaseObjectUrl = () => {
  */
 const headerPreview = computed(() => chosenHeaderPreviewSource(form.header))
 const isHistoryLoading = ref(false)
-const contactGroupOptions = ref([
-	{ value: 'all', label: trans('all contacts') },
+// المجموعات وحدها: «كل جهات الاتصال» أُزيل من النموذج (الخادم ما زال
+// يقبل all للصفحات المفتوحة قبل النشر ولتطبيق الجوال القديم).
+const contactGroupOptions = ref([])
+// «إرسال إلى» والمختارون خارج useForm: النموذج نفسه يرسل قالب المحادثة،
+// فلا يُضاف إلى طلبها شيء. ويُرسَلان مع الحملة وحدها (transform).
+const audience = ref(AUDIENCE_GROUP)
+const selectedContacts = ref([])
+const audienceOptions = computed(() => [
+	{ value: AUDIENCE_GROUP, label: trans('Send to a group') },
+	{ value: AUDIENCE_CONTACTS, label: trans('Send to specific contacts') },
 ])
 const templateOptions = ref([])
 const config = ref(props.settings?.metadata)
@@ -157,6 +180,8 @@ const dynamicOptions = ref([
 	{ value: 'phone', label: trans('Contact phone') },
 	{ value: 'email', label: trans('Contact email') },
 ])
+// ما تعرضه قوائم «ديناميكي»: الأساسية ثم حقول المنشأة.
+const dynamicFieldOptions = computed(() => withContactFields(dynamicOptions.value, props.contactFieldOptions))
 
 const form = useForm({
 	name: null,
@@ -300,8 +325,10 @@ watch(() => props.campaignChannels, (options) => {
 	}
 }, { immediate: true })
 
-// لكل قناة شكل رسالتها: تبديل القناة يبدأ الرسالة من جديد.
+// لكل قناة شكل رسالتها: تبديل القناة يبدأ الرسالة من جديد. والمختارون كذلك
+// — جهة واتساب لا تصلها حملة تيليجرام — ولو بُدّلت القناة والمنتقي مخفيّ.
 watch(() => form.channel, () => {
+	selectedContacts.value = []
 	form.message_text = ''
 	form.subject = ''
 	form.message_media = null
@@ -348,8 +375,12 @@ const loadTemplate = async () => {
 			form.footer.text = extractComponent(metadata, 'FOOTER', 'text')
 
 			const buttons = extractComponent(metadata, 'BUTTONS', 'buttons')
+			// زرّ «طلب الموقع»: الـ payload يضعه الخادم عند الإرسال، فلا يُطلب.
+			const locationIndex = locationButtonIndex(buttons, response.data.location_request)
 			if (buttons) {
-				form.buttons = buttons.map(item => ({
+				form.buttons = buttons.map((item, buttonIndex) => buttonIndex === locationIndex
+					? { type: item.type, text: item.text, value: null, parameters: [], location_request: true }
+					: {
 					type: item.type,
 					text: item.text,
 					value: item[item.type.toLowerCase()] ?? null,
@@ -359,7 +390,7 @@ const loadTemplate = async () => {
 							? item.example.map(param => ({ type: 'static', value: param }))
 							: []
 						),
-				}))
+				})
 			} else {
 				form.buttons = []
 			}
@@ -581,10 +612,15 @@ const transformOptions = (options) => {
 	})
 }
 
+// «إرسال إلى» يُضاف إلى طلب الحملة وحده؛ نموذج المحادثة يمرّ كما هو.
+const withAudience = (data) => (props.isCampaignFlow
+	? { ...data, ...audienceRequestFields(audience.value, form.contacts, selectedContacts.value) }
+	: data)
+
 const submitForm = () => {
 	isLoading.value = true
 	// البطاقات تُضاف إلى الطلب وقت الإرسال فقط، وللقالب العادي يمرّ كما هو.
-	form.transform((data) => (isCarousel.value
+	form.transform((data) => withAudience(isCarousel.value
 		? { ...data, carousel: carouselRequestPayload(carouselState.value) }
 		: data))
 	form.post(props.isCampaignFlow ? '/campaigns' : '/chat/' + props.contact + '/send/template', {
@@ -613,7 +649,7 @@ const handleSubmit = () => {
 
 onMounted(() => {
 	templateOptions.value = transformOptions(props.templates)
-	contactGroupOptions.value = [...contactGroupOptions.value, ...transformOptions(props.contactGroups)]
+	contactGroupOptions.value = groupOptions(props.contactGroups)
 
 	// If an external initial template is provided (e.g. auth template in settings),
 	// keep the internal form.template in sync and load its structure.
@@ -819,9 +855,25 @@ watch(
 						{{ $t('An unsubscribe link is added to every email automatically.') }}
 					</p>
 				</div>
-				<FormSelect v-if="isCampaignFlow" v-model="form.contacts" :options="contactGroupOptions"
-					:name="$t('Send to')" :required="true" :class="'sm:col-span-3'" :placeholder="$t('Select contacts')"
-					:error="form.errors.contacts" />
+				<!-- إرسال إلى: مجموعة، أو جهات اتصال محددة بالبحث -->
+				<div v-if="isCampaignFlow" class="sm:col-span-6 space-y-3" data-test="campaign-audience">
+					<label class="block text-sm">{{ $t('Send to') }}</label>
+					<div class="flex flex-wrap gap-2" role="radiogroup" :aria-label="$t('Send to')">
+						<label v-for="option in audienceOptions" :key="option.value"
+							class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors focus-within:ring-2 focus-within:ring-slate-400"
+							:class="audience === option.value ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'">
+							<input v-model="audience" type="radio" name="campaign-audience" :value="option.value" class="sr-only">
+							<span>{{ option.label }}</span>
+						</label>
+					</div>
+					<p v-if="form.errors.audience" class="text-xs text-red-600">{{ form.errors.audience }}</p>
+
+					<FormSelect v-if="audience === AUDIENCE_GROUP" v-model="form.contacts" :options="contactGroupOptions"
+						:required="true" :placeholder="$t('Select group')" :error="form.errors.contacts" />
+
+					<CampaignContactPicker v-else v-model="selectedContacts" :channel="form.channel"
+						:limit="maxSelectedContacts" :error="form.errors.contact_uuids" />
+				</div>
 				<FormInput v-if="isCampaignFlow && !form.skip_schedule" v-model="form.time" :name="$t('Scheduled time')"
 					:type="'datetime-local'" :error="form.errors.time" :required="true" :class="'sm:col-span-6'" />
 				<div v-if="isCampaignFlow" class="relative flex gap-x-3 sm:col-span-6">
@@ -863,8 +915,8 @@ watch(
 								:required="true" :error="form.errors['header.parameters.0.value']"
 								v-model="form.header.parameters[index].value" :type="'text'" :class="'sm:col-span-6'" />
 							<FormSelect v-if="form.header.parameters[index].selection === 'dynamic'" :name="$t('Value')"
-								:required="true" :error="form.errors['header.parameters.0.value']"
-								v-model="form.header.parameters[index].value" :options="dynamicOptions"
+								:required="true" :error="form.errors['header.parameters.' + index + '.value']" :options="dynamicFieldOptions"
+								v-model="form.header.parameters[index].value"
 								:class="'sm:col-span-6'" />
 						</div>
 						<div v-if="['IMAGE', 'DOCUMENT', 'VIDEO'].includes(form.header.parameters[index].type)"
@@ -1007,13 +1059,13 @@ watch(
 								:class="'sm:col-span-6'" />
 							<FormSelect v-if="form.body.parameters[index].selection === 'dynamic'"
 								v-model="form.body.parameters[index].value" :required="true"
-								:error="form.errors['body.parameters.0.value']" :options="dynamicOptions"
+								:error="form.errors['body.parameters.' + index + '.value']" :options="dynamicFieldOptions"
 								:class="'sm:col-span-6'" />
 						</div>
 					</div>
 				</div>
 				<CarouselCardsParameters v-if="isCarousel" :state="carouselState" :definition="carouselDefinition"
-					:errors="form.errors" :variable-options="variableOptions" :dynamic-options="dynamicOptions" />
+					:errors="form.errors" :variable-options="variableOptions" :dynamic-options="dynamicFieldOptions" />
 				<div v-if="form.buttons.length > 0" class="bg-slate-100 p-3 mt-1 text-sm">
 					<h2 class="flex items-center justify-between space-x-2 pb-2 border-b">
 						<div class="flex items-center space-x-2">
@@ -1031,7 +1083,13 @@ watch(
 						</span>
 					</h2>
 					<div class="min-h-[300px]" v-for="(item, index) in form.buttons" :key="index">
-						<div v-if="item.parameters.length > 0" class="mt-4 bg-slate-50 p-3">
+						<div v-if="isLocationButton(item)" class="mt-4 bg-slate-50 p-3">
+							<div class="w-[100%] mb-1">
+								<span>📍 {{ $t('Label') }}: {{ item.text }}</span>
+							</div>
+							<p class="text-xs text-slate-500">{{ $t('Sent automatically: the customer is asked to share their location.') }}</p>
+						</div>
+						<div v-else-if="item.parameters.length > 0" class="mt-4 bg-slate-50 p-3">
 							<div class="w-[100%] mb-1">
 								<span>{{ $t('Label') }}: {{ item.text }}</span>
 							</div>
@@ -1048,7 +1106,7 @@ watch(
 									<FormSelect v-if="value.type === 'dynamic'" v-model="value.value"
 										:name="$t('Value')" :required="true"
 										:error="form.errors['buttons.' + index + '.parameters.0.value']"
-										:options="dynamicOptions" :class="'sm:col-span-6'" />
+										:options="dynamicFieldOptions" :class="'sm:col-span-6'" />
 								</div>
 							</div>
 						</div>

@@ -18,9 +18,10 @@ const trans = useTrans();
       name: String,
       className: String,
       optionClassName: String,
+      // بلا قيمة: «اختر» بلغة المستخدم (كانت 'Select option' بالإنجليزية في كل اللغات).
       placeholder: {
-        type: String, 
-        default: 'Select option'
+        type: String,
+        default: null
       },
       multiple: Boolean,
       // قائمة headlessui ليست حقلاً أصلياً فلا يمنعها required من الإرسال
@@ -37,6 +38,8 @@ const trans = useTrans();
     })
 
     const emit = defineEmits(['update:modelValue'])
+
+    const placeholderText = computed(() => props.placeholder ?? trans('Select option'))
 
     const label = computed(() => {
       return props.options.filter(option => {
@@ -58,7 +61,7 @@ const trans = useTrans();
             :type="'text'"
             :value="label"
             :step="'any'"
-            :placeholder="placeholder"
+            :placeholder="placeholderText"
             :disabled="true"
             />
         </div>
@@ -75,7 +78,7 @@ const trans = useTrans();
                     :class="error ? 'ring-[#b91c1c]' : 'ring-gray-300'"
                     >
                     <span class="block truncate" v-if="label">{{ label }}</span>
-                    <span v-else class="text-gray-500">{{ props.placeholder }}</span>
+                    <span v-else class="text-gray-500">{{ placeholderText }}</span>
                     <span
                         class="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2"
                     >

@@ -62,6 +62,7 @@ class HandleInertiaRequests extends Middleware
         
         $language = app()->getLocale();
         $unreadMessages = fn () => 0;
+        $platformAnnouncement = null;
 
         // ما يقرأ القاعدة يُغلَّف في closure: Inertia لا تستدعيها إلا حين تبني
         // صفحة تطلبها. فتح محادثة طلبٌ جزئي (only: contact, chatThread, …)،
@@ -94,6 +95,13 @@ class HandleInertiaRequests extends Middleware
                 ->where('deleted_at', NULL)
                 ->where('is_read', 0)
                 ->count();
+
+            // رسالة الأدمن الجماعية لمالك المنشأة (نافذة في التخطيط). الأدمن
+            // داخلٌ «كمدير» لا يراها: إغلاقها كان سيعلّمها مقروءة عن المالك.
+            if (!session('admin_org_impersonation')) {
+                $platformAnnouncement = fn () => app(\App\Services\PlatformAnnouncements\AnnouncementInbox::class)
+                    ->nextUnreadFor((int) $user->id);
+            }
         }
 
         if($this->isInstalled()){
@@ -192,6 +200,7 @@ class HandleInertiaRequests extends Middleware
             'response_data' => fn () => $request->session()->get('response_data'),
             'languages' => $languages,
             'unreadMessages' => $unreadMessages,
+            'platformAnnouncement' => $platformAnnouncement,
             'currentLanguage' => $language,
             'tfa' => fn () => [
                 'status' => $tfaActive(),

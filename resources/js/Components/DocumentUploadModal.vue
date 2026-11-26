@@ -96,7 +96,7 @@ const trans = useTrans();
 <template>
     <!-- Import Modal-->
     <Modal :label="modalLabel" :isOpen="isOpenModal" :closeBtn="true" @close="closeModal()">
-        <FormInput v-model="form.title" :error="form.errors.title" :name="'Title'" :type="'text'" :class="'mt-4'"/>
+        <FormInput v-model="form.title" :error="form.errors.title" :name="$t('Title')" :type="'text'" :class="'mt-4'"/>
         <div class="block text-sm leading-6 text-gray-900 mt-4 mb-1">{{ $t('Document (PDF, word or TXT file)') }}</div>
         <div class="max-w-md w-full gap-y-8">
             <div class="space-y-6">

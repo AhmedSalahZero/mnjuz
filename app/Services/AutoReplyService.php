@@ -10,6 +10,7 @@ use App\Models\Chat;
 use App\Models\Contact;
 use App\Models\Organization;
 use App\Models\Setting;
+use App\Services\LocationRequest\TemplateLocationButton;
 use App\Services\Chat\ChatReadService;
 use App\Services\ContactPlaceholderService;
 use App\Services\MediaService;
@@ -132,6 +133,20 @@ class AutoReplyService
             return;
         }
 
+        // ضغطة زرّ «طلب الموقع» في قالب: أجابها ProcessIncomingMessageJob
+        // بطلب الموقع، ولا يجيبها مسار ولا مساعد ذكي.
+        if ($this->isLocationButtonTap($chat)) {
+            return;
+        }
+
+        // موقعٌ شاركه العميل: يُجيب خطوة «طلب الموقع» في مسار وحدها. لم يكن
+        // يصل إلى الأتمتة أصلاً، فلا ردٌّ آلي ولا مساعد ذكي عليه.
+        if ($this->chatType($chat) === 'location') {
+            $this->replyToSharedLocation($chat, $isNewContact);
+
+            return;
+        }
+
         $organizationId = $chat->organization_id;
 		// logger('inside check auto reply: ' . $organizationId . ' ' . $chat->id . ' ' . $isNewContact);
         $this->replySequence($organizationId, $chat, $isNewContact);
@@ -208,6 +223,42 @@ class AutoReplyService
         return $response;
     }
 
+    private function replyToSharedLocation(Chat $chat, $isNewContact): void
+    {
+        if (!File::exists(base_path('modules/FlowBuilder'))
+            || !class_exists(\Modules\FlowBuilder\Services\FlowExecutionService::class)) {
+            return;
+        }
+
+        $flows = new \Modules\FlowBuilder\Services\FlowExecutionService($chat->organization_id);
+
+        if (!$flows->isAwaitingLocation($chat) || !$flows->executeFlow($chat, $isNewContact, '')) {
+            return;
+        }
+
+        $metadata = json_decode((string) Organization::where('id', $chat->organization_id)->value('metadata'), true) ?: [];
+
+        if (ChatReadService::autoReplyMarksRead($metadata)) {
+            ChatReadService::markInboundAsRead((int) $chat->contact_id, (int) $chat->organization_id);
+        }
+    }
+
+    private function chatType($chat): ?string
+    {
+        $metadata = json_decode((string) $chat->metadata, true);
+
+        return is_array($metadata) && is_string($metadata['type'] ?? null) ? $metadata['type'] : null;
+    }
+
+    private function isLocationButtonTap($chat): bool
+    {
+        $metadata = json_decode((string) $chat->metadata, true);
+
+        return is_array($metadata)
+            && ($metadata['type'] ?? null) === 'button'
+            && TemplateLocationButton::isReservedPayload($metadata['button']['payload'] ?? null);
+    }
+
     private function extractTextFromChat($chat): string
     {
         $metadata = json_decode($chat->metadata, true);
@@ -222,7 +273,10 @@ class AutoReplyService
         }
 
         if ($type === 'button') {
-            return $metadata['button']['payload'] ?? '';
+            $payload = $metadata['button']['payload'] ?? '';
+
+            // payload زرّ «طلب الموقع» رمزٌ داخلي لا كلام عميل.
+            return TemplateLocationButton::isReservedPayload($payload) ? '' : $payload;
         }
 
         if ($type === 'interactive') {

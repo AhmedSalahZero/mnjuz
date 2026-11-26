@@ -8,6 +8,8 @@
     import FormTextArea from '@/Components/FormTextArea.vue';
     import Modal from '@/Components/Modal.vue';
     import { useTrans } from '@/Composables/useTrans';
+    import { googleMapsUrl, normalizeContactLocation } from '@/Composables/contactLocation.js';
+    import { computed } from 'vue';
 
 const trans = useTrans();
     
@@ -21,6 +23,9 @@ const trans = useTrans();
     watchEffect(() => {
         contact.value = props.contact;
     });
+
+    // آخر موقع شاركه العميل على واتساب (contacts.location).
+    const sharedLocation = computed(() => normalizeContactLocation(contact.value?.location));
 
     const favorite = async() => {
         contact.value.is_favorite = !contact.value.is_favorite;
@@ -170,6 +175,15 @@ const trans = useTrans();
                 </div>
                 <div>
                     <span>{{ getAddressDetail(contact.address, 'country') }}</span>
+                </div>
+            </div>
+            <div v-if="sharedLocation" class="flex">
+                <div class="w-[30%]">
+                    <span class="text-slate-500">{{ $t('Last shared location') }}</span>
+                </div>
+                <div class="flex flex-col">
+                    <span v-if="sharedLocation.name || sharedLocation.address">{{ [sharedLocation.name, sharedLocation.address].filter(Boolean).join(' — ') }}</span>
+                    <a :href="googleMapsUrl(sharedLocation)" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline">📍 {{ $t('Directions') }}</a>
                 </div>
             </div>
         </div>

@@ -15,6 +15,7 @@ use App\Models\ContactGroup;
 use App\Models\Organization;
 use App\Models\Template;
 use App\Services\CampaignMediaHistoryService;
+use App\Services\CampaignRecipientSearch;
 use Illuminate\Support\Facades\Log;
 use App\Services\CampaignResendService;
 use App\Services\CampaignRetryService;
@@ -67,6 +68,8 @@ class CampaignController extends BaseController
                 ->get();
 
             $data['title'] = __('Create campaign');
+            // أقصى عدد في «جهات اتصال محددة»؛ الخادم يفرضه والمنتقي يعرضه.
+            $data['maxSelectedContacts'] = StoreCampaign::maxSelectedContacts();
 
             // القنوات المربوطة: النموذج يعرض منتقي القناة فقط حين تتجاوز
             // الواحدة، وقيود كل قناة تُقرأ منها لا تُكرَّر في الواجهة.
@@ -91,6 +94,8 @@ class CampaignController extends BaseController
                 ->get(['uuid', 'channel', 'name', 'subject', 'body', 'media', 'design'])
                 ->groupBy('channel');
             $data['organizationName'] = (string) \App\Models\Organization::where('id', $organizationId)->value('name');
+            // حقول جهة الاتصال المخصّصة في قائمة «ديناميكي» بعد الأساسية.
+            $data['contactFieldOptions'] = \App\Services\TemplateDynamicFields::customFields((int) $organizationId);
 
             return Inertia::render('User/Campaign/Create', $data);
         } else {
@@ -109,6 +114,7 @@ class CampaignController extends BaseController
                 $campaign['total_delivered_count']= $counts->total_delivered_count ?? 0;
                 $campaign['total_failed_count']   = $counts->total_failed_count ?? 0;
                 $campaign['total_read_count']     = $counts->total_read_count ?? 0;
+                $campaign['selected_contacts_count'] = $campaign->selectedContactsCount();
             }
 
             $data['campaign'] = $campaign;
@@ -162,6 +168,33 @@ class CampaignController extends BaseController
                 'message' => __('Campaign created successfully!')
             ]
         );
+    }
+
+    /** قائمة «جهات اتصال محددة»: صفحة صفحة، بالبحث، على قناة الحملة. */
+    public function recipients(Request $request, CampaignRecipientSearch $search)
+    {
+        $validated = $request->validate(CampaignRecipientSearch::rules());
+
+        return response()->json($search->page(
+            (int) session()->get('current_organization'),
+            CampaignRecipientSearch::channelFrom($validated['channel'] ?? null),
+            $validated['search'] ?? null,
+            \App\Models\Contact::contactPhoneNumberShouldEncrypted(),
+            (int) ($validated['page'] ?? 1)
+        ));
+    }
+
+    /** «تحديد كل النتائج»: من يصلهم الإرسال ويطابقون البحث، حتى الحدّ. */
+    public function recipientIds(Request $request, CampaignRecipientSearch $search)
+    {
+        $validated = $request->validate(CampaignRecipientSearch::rules());
+
+        return response()->json($search->selectable(
+            (int) session()->get('current_organization'),
+            CampaignRecipientSearch::channelFrom($validated['channel'] ?? null),
+            $validated['search'] ?? null,
+            \App\Models\Contact::contactPhoneNumberShouldEncrypted()
+        ));
     }
 
     public function mediaHistory(Request $request)
@@ -268,6 +301,19 @@ class CampaignController extends BaseController
             return Redirect::back()->with('status', [
                 'type' => 'error',
                 'message' => __('This campaign cannot be resent.'),
+            ]);
+        }
+
+        // إعادةٌ أكبر من المتبقّي من رسائل الشهر تُرفض كالإنشاء.
+        $refusal = \App\Services\Subscription\CampaignMessageLimit::resendRefusal(
+            $campaign,
+            $resendService->resendableLogIds($campaign->id)->count()
+        );
+
+        if ($refusal !== null) {
+            return Redirect::back()->with('status', [
+                'type' => 'error',
+                'message' => $refusal,
             ]);
         }
 

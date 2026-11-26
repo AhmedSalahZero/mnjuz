@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreChannelTemplate;
 use App\Models\ChannelTemplate;
 use App\Models\Organization;
-use App\Services\ActivityLogger;
 use App\Services\CampaignService;
+use App\Services\ChannelTemplateService;
 use App\Services\ContactPlaceholderService;
 use App\Services\Email\EmailDesign;
 use App\Services\Messaging\CampaignChannels;
@@ -28,8 +28,10 @@ class ChannelTemplateController extends Controller
     /** حدّ صورة عنصر البريد: كحدّ صورة ترويسة واتساب، فتصلح الصورة للاثنين. */
     private const IMAGE_MAX_KB = 5120;
 
-    public function __construct(private readonly CampaignService $campaigns)
-    {
+    public function __construct(
+        private readonly CampaignService $campaigns,
+        private readonly ChannelTemplateService $templates
+    ) {
     }
 
     public function index(string $channel)
@@ -69,24 +71,14 @@ class ChannelTemplateController extends Controller
 
     public function store(StoreChannelTemplate $request, string $channel)
     {
-        $organizationId = $this->organizationId();
-
-        // الحقول تُبنى صراحةً: المنشأة من الجلسة، والقناة من المسار.
-        $design = $this->submittedDesign($request, $channel);
-
-        $template = ChannelTemplate::create([
-            'organization_id' => $organizationId,
-            'channel' => $channel,
-            'name' => $request->input('name'),
-            'subject' => $channel === Channel::EMAIL ? $request->input('subject') : null,
-            'body' => $design !== null ? EmailDesign::toPlainText($design) : $request->input('body'),
-            'design' => $design,
-            'media' => $this->uploadedMedia($request, $organizationId, $channel),
-            'created_by' => auth()->id(),
-            'updated_by' => auth()->id(),
-        ]);
-
-        ActivityLogger::log(ActivityLogger::TEMPLATE_CREATED, $template->name, 'template');
+        // الحقول تُبنى صراحةً في الخدمة: المنشأة من الجلسة، والقناة من المسار.
+        $this->templates->create(
+            $this->organizationId(),
+            $channel,
+            $request,
+            $this->submittedDesign($request, $channel),
+            auth()->id()
+        );
 
         return Redirect::to('/templates/channel/' . $channel)->with('status', [
             'type' => 'success',
@@ -97,27 +89,15 @@ class ChannelTemplateController extends Controller
     public function update(StoreChannelTemplate $request, string $channel, string $uuid)
     {
         $template = $this->find($channel, $uuid);
-        $organizationId = $this->organizationId();
 
-        $media = $template->media;
-
-        if ($request->hasFile('media')) {
-            $media = $this->uploadedMedia($request, $organizationId, $channel);
-        } elseif ($request->boolean('remove_media')) {
-            $media = null;
-        }
-
-        $design = $this->submittedDesign($request, $channel);
-
-        // الملف القديم لا يُحذف: حملة مجدولة نسخت رابطه.
-        $template->update([
-            'name' => $request->input('name'),
-            'subject' => $channel === Channel::EMAIL ? $request->input('subject') : null,
-            'body' => $design !== null ? EmailDesign::toPlainText($design) : $request->input('body'),
-            'design' => $design,
-            'media' => $channel === Channel::EMAIL ? null : $media,
-            'updated_by' => auth()->id(),
-        ]);
+        // الملف القديم لا يُحذف عند استبداله: حملة مجدولة نسخت رابطه.
+        $this->templates->update(
+            $template,
+            $this->organizationId(),
+            $request,
+            $this->submittedDesign($request, $channel),
+            auth()->id()
+        );
 
         return Redirect::to('/templates/channel/' . $channel)->with('status', [
             'type' => 'success',
@@ -127,10 +107,7 @@ class ChannelTemplateController extends Controller
 
     public function destroy(string $channel, string $uuid)
     {
-        $template = $this->find($channel, $uuid);
-        $template->delete();
-
-        ActivityLogger::log(ActivityLogger::TEMPLATE_DELETED, $template->name, 'template');
+        $this->templates->delete($this->find($channel, $uuid), $this->organizationId());
 
         return Redirect::back()->with('status', [
             'type' => 'success',
@@ -199,19 +176,7 @@ class ChannelTemplateController extends Controller
 
     private function find(string $channel, string $uuid): ChannelTemplate
     {
-        return ChannelTemplate::forOrganization($this->organizationId())
-            ->forChannel($channel)
-            ->where('uuid', $uuid)
-            ->firstOrFail();
-    }
-
-    private function uploadedMedia(Request $request, int $organizationId, string $channel): ?array
-    {
-        if ($channel === Channel::EMAIL || !$request->hasFile('media')) {
-            return null;
-        }
-
-        return $this->campaigns->storeValidatedChannelMedia($request->file('media'), $organizationId, $channel, 'media');
+        return $this->templates->find($this->organizationId(), $channel, $uuid) ?? abort(404);
     }
 
     private function organizationId(): int

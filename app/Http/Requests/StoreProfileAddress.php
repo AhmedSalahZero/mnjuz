@@ -51,6 +51,8 @@ class StoreProfileAddress extends FormRequest
             // أياماً حتى تُحل، فحدّ الـ24 ساعة السابق كان يرفض قيماً مشروعة مثل 48.
             'resend_intervals.*' => 'integer|min:1|max:168',
             'failed_campaign_group' => 'required_if:move_failed_contacts_to_group,true|nullable|exists:contact_groups,uuid',
+            // المدة بين كل 10 جهات اتصال في الحملات (CampaignSendPace)، 0 = بلا انتظار.
+            'campaign_send_pause_minutes' => 'nullable|integer|min:0|max:' . \App\Services\CampaignSendPace::MAX_PAUSE_MINUTES,
             'support_ticket_form_url' => 'nullable|url|max:2048',
             // موقع النشاط على الخريطة — يُرسَل للعميل بطاقةَ موقع في المحادثة.
             // اختياري كلّياً، لكن نصف نقطة لا يُرسَل: كلٌّ يشترط الآخر.

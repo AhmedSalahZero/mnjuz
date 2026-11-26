@@ -6,7 +6,9 @@ use App\Models\BillingInvoice;
 use App\Models\Organization;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
+use App\Services\Subscription\PlanUsage;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -55,17 +57,32 @@ class RenewSubscriptionFree extends Command
             return self::FAILURE;
         }
 
+        // لحظة واحدة للبداية والنهاية: لو حُسبت كلٌّ منهما بـ now() مستقلّاً
+        // ومضت ثانية بينهما لانتهى الاشتراك قبل شهر الاستهلاك بثانية، فلا
+        // يظهر موعد تصفير طوال الشهر (PlanUsage::resetsAt).
+        $now = Carbon::now();
+
         // القيمة الخام لا الـaccessor: هذا يحوّلها لتوقيت المنشأة، والكتابة
         // بها تُزيح التاريخ بفارق التوقيت.
-        $currentEnd = Carbon::parse($subscription->getRawOriginal('valid_until'));
-        $isRunning = $currentEnd->isFuture();
+        $rawEnd = $subscription->getRawOriginal('valid_until');
+        $currentEnd = $rawEnd ? Carbon::parse($rawEnd) : null;
+        // بلا valid_until: مسار المنتهي كما كان. والتجربة السارية كالدفع أثناءها
+        // (createBillingInvoice): الشهر المدفوع يبدأ الآن ومن صفر، وما بقي من
+        // التجربة لا يُضاف ولا يُحسب استهلاكها على الباقة.
+        $isRunning = $currentEnd !== null
+            && $currentEnd->greaterThan($now)
+            && $subscription->getRawOriginal('status') !== 'trial';
 
         // الاشتراك الساري يُمدّ من نهايته كي لا تضيع أيامه المتبقية.
-        $newEnd = ($isRunning ? $currentEnd->copy() : Carbon::now())->addMonthsNoOverflow($months);
+        // والشهر بحساب فاتورة الدفع (UTC، يفيض: 31 يناير + شهر = 3 مارس) كي
+        // ينتهي الاشتراك مع شهر الاستهلاك.
+        $newEnd = $isRunning
+            ? $this->extendRunning($subscription, $currentEnd, $months)
+            : $now->copy()->addMonthsWithOverflow($months);
 
         $this->line(sprintf('  منشأة #%d — %s', $organizationId, $organization->name));
         $this->line(sprintf('  الباقة: %s', $plan->name));
-        $this->line(sprintf('  من: %s UTC', $currentEnd->toDateTimeString()));
+        $this->line(sprintf('  من: %s UTC', $currentEnd?->toDateTimeString() ?? '-'));
         $this->line(sprintf('  إلى: %s UTC', $newEnd->toDateTimeString()));
 
         if ($this->option('dry-run')) {
@@ -74,11 +91,11 @@ class RenewSubscriptionFree extends Command
             return self::SUCCESS;
         }
 
-        DB::transaction(function () use ($organizationId, $plan, $isRunning, $newEnd) {
+        DB::transaction(function () use ($organizationId, $plan, $isRunning, $newEnd, $now) {
             $this->closeProrationBase($organizationId, $plan->id);
 
             Subscription::where('organization_id', $organizationId)->update(array_filter([
-                'start_date' => $isRunning ? null : Carbon::now()->toDateTimeString(),
+                'start_date' => $isRunning ? null : $now->toDateTimeString(),
                 'valid_until' => $newEnd->toDateTimeString(),
                 'status' => 'active',
             ]));
@@ -94,6 +111,29 @@ class RenewSubscriptionFree extends Command
         $this->info('✓ جُدّد بلا مقابل.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * نهاية الساري بعد $months شهراً.
+     *
+     * على حدود شهر الاستهلاك من start_date (PlanUsage::cycle) حين تكون نهايته
+     * الحالية حدّاً منها، كما يكتبها الدفع وهذا الأمر: نهايةٌ + شهر تخرج عن
+     * الحدود في أيام 29–31 (31 يناير ← 3 مارس، و3 مارس + شهر = 3 أبريل لا
+     * 31 مارس). ونهايةٌ ليست حدّاً (عُدّلت يدوياً) تُمدّ شهراً من نفسها.
+     */
+    private function extendRunning(Subscription $subscription, Carbon $currentEnd, int $months): Carbon
+    {
+        $end = CarbonImmutable::instance($currentEnd)->utc();
+
+        if (!PlanUsage::cycle($subscription, $end)['start']->equalTo($end)) {
+            return $currentEnd->copy()->addMonthsWithOverflow($months);
+        }
+
+        for ($i = 0; $i < $months; $i++) {
+            $end = PlanUsage::cycle($subscription, $end)['end'];
+        }
+
+        return Carbon::instance($end);
     }
 
     private function resolveMonths(SubscriptionPlan $plan): ?int

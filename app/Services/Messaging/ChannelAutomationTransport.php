@@ -60,7 +60,8 @@ class ChannelAutomationTransport implements AutomationSender
         $buttonLabel = null,
         $messageUUID = null,
         $tempMessageId = null,
-        $location = null
+        $location = null,
+        array $chatMetadata = []
     ) {
         $context = $this->context($contactUuId);
 
@@ -72,6 +73,12 @@ class ChannelAutomationTransport implements AutomationSender
         $type = (string) ($type ?: 'text');
         $body = trim((string) $messageContent);
         $record = $this->record($contact, $userId);
+
+        // علامات يطلبها المُرسِل الآلي (busy_notice مثلاً): ChannelOutboundSender
+        // يدمج record.metadata فيما يُحفظ للمحادثة.
+        if ($chatMetadata !== []) {
+            $record['metadata'] = $chatMetadata;
+        }
 
         try {
             if ($type === WhatsappService::TYPE_LOCATION) {

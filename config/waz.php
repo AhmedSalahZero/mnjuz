@@ -178,32 +178,6 @@ return [
         'view_path' => '/forms/tickets/',
     ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | الاجتماعات
-    |--------------------------------------------------------------------------
-    |
-    | اللون يصنّف سبب الاجتماع لفريق الدعم — القيم من توثيق Postman.
-    */
-    'meetings' => [
-        'colors' => [
-            'platform_issue' => '#fb3b3b',
-            'how_to_use' => '#84C529',
-            'campaigns' => '#fb8c00',
-            'auto_reply_chatbot' => '#0288d1',
-            'contacts_import' => '#8e24aa',
-        ],
-        'default_color' => '#84C529',
-        /*
-         | تنسيق التاريخ. توثيق Postman يذكر d/m/Y h:i A لكن المنصة لا تفهمه
-         | وتخزّن 1970-01-01 بصمت. و d/m/Y H:i أسوأ: تُقرأ شهراً/يوماً فينقلب
-         | 9 أغسطس إلى 8 سبتمبر دون أي خطأ. ISO وحده غير ملتبس.
-         */
-        'datetime_format' => 'Y-m-d H:i:s',
-        'reminder_before_type' => 'Minutes',
-        'reminder_before' => '30',
-    ],
-
     /** رابط عرض الفاتورة للعميل: {base}/invoice/{id}/{hash} */
     'invoice_view_path' => '/invoice/',
 

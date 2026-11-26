@@ -340,6 +340,31 @@ class StripeService
         }
     }
 
+    /**
+     * الباقة السارية قبل أن يكتب checkout.session.completed الجديدة، ثم تُمسح.
+     *
+     * يومٌ واحد: الحدثان متقاربان. أثرٌ أقدم بقي من اشتراكٍ وصل invoice.paid
+     * فيه أولاً، فلا يُقرأ في تجديد الشهر التالي.
+     */
+    private function takePlanBeforeCheckout(Organization $organization): ?int
+    {
+        $metadata = json_decode((string) $organization->metadata, true) ?: [];
+        $before = $metadata['plan_before_checkout'] ?? null;
+
+        if (!is_array($before)) {
+            return null;
+        }
+
+        unset($metadata['plan_before_checkout']);
+        $organization->metadata = json_encode($metadata);
+        $organization->save();
+
+        $fresh = isset($before['plan_id'], $before['at'])
+            && \Carbon\Carbon::parse($before['at'])->greaterThan(now()->subDay());
+
+        return $fresh ? (int) $before['plan_id'] : null;
+    }
+
     public function handleWebhook(Request $request)
     {
         // Attempt to validate the Webhook
@@ -383,6 +408,18 @@ class StripeService
                     $organization = Organization::where('id', $metadata->organization_id)->first();
                     $orgMetadata = json_decode($organization->metadata, true);
                     $orgMetadata['stripe_id'] = $stripeEvent->data->object->customer;
+
+                    // الباقة الجديدة تُكتب هنا قبل أن يُحسب الدفع (invoice.paid).
+                    // تُحفظ السارية قبلها: حدود الشهر الجاري تُقاس بها حين يبدأ
+                    // الدفع شهراً جديداً (PlanUsage::carryOver).
+                    if ($stripeEvent->data->object->mode == 'subscription' && $metadata->plan_id != NULL) {
+                        $previousPlanId = Subscription::where('organization_id', $metadata->organization_id)->value('plan_id');
+
+                        if ($previousPlanId !== null && (int) $previousPlanId !== (int) $metadata->plan_id) {
+                            $orgMetadata['plan_before_checkout'] = ['plan_id' => (int) $previousPlanId, 'at' => now()->toIso8601String()];
+                        }
+                    }
+
                     $organization->metadata = json_encode($orgMetadata);
                     $organization->save();
 
@@ -450,6 +487,7 @@ class StripeService
                     $subscription = Subscription::where('organization_id', $organization->id)->first();
                     $organizationId = $organization->id;
                     $planId = $subscription->plan_id;
+                    $previousPlanId = $this->takePlanBeforeCheckout($organization);
                     $amount = $stripeEvent->data->object->total/100;
                     $userId = 0;
 
@@ -473,7 +511,7 @@ class StripeService
                     if($planId == null){
                         $this->subscriptionService->activateSubscriptionIfInactiveAndExpiredWithCredits($organizationId, $userId);
                     } else {
-                        $this->subscriptionService->updateSubscriptionPlan($organizationId, $planId, $userId);
+                        $this->subscriptionService->updateSubscriptionPlan($organizationId, $planId, $userId, null, $previousPlanId);
                     }
 
                     return response()->json([

@@ -112,6 +112,19 @@ const route = (edges) => edges.map((e) => `${e.source}:${e.sourceHandle ?? '-'}>
     ok(/function handleOnDrop[\s\S]*?event\.preventDefault\(\)[\s\S]*?getData\('application\/vueflow'\)/.test(canvas), 'الإفلات يمنع المتصفح من فتح الملف')
     ok(/MESSAGE_NODE_TYPES\.includes\(type\)/.test(canvas), 'نوع غير معروف لا يُنشئ عقدة')
     ok(/lastNodeId: lastNodeId\.value/.test(canvas), 'آخر معرّف يُحفظ مع المسار')
+
+    // خطوة «طلب الموقع»: نوعٌ مسجّل في القماش، وفي القائمة الجانبية، وحقولها
+    // بالنوع الذي يقرؤه المنفّذ (WhatsappService::TYPE_LOCATION_REQUEST).
+    ok(/MESSAGE_NODE_TYPES = \[[^\]]*'location_request'/.test(canvas), 'طلب الموقع يُنشأ بالإفلات')
+    ok(/location_request: markRaw\(LocationRequestNode\)/.test(canvas), 'طلب الموقع مسجّل في القماش')
+
+    const view = readFileSync(new URL('../../modules/FlowBuilder/Pages/User/View.vue', import.meta.url), 'utf8')
+    ok(/handleOnDragStart\(\$event, 'location_request'\)/.test(view), 'طلب الموقع في القائمة الجانبية')
+
+    const locationNodePath = new URL('../../modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/LocationRequest-node.vue', import.meta.url)
+    const locationNode = existsSync(locationNodePath) ? readFileSync(locationNodePath, 'utf8') : ''
+    ok(/type: 'location request'/.test(locationNode), 'حقول طلب الموقع بالنوع الذي يقرؤه المنفّذ')
+    ok(/LOCATION_BODY_MAX|'1024'/.test(locationNode), 'حدّ واتساب لمتن طلب الموقع')
 }
 
 // ------------------------------------------------ الملفات تُترجم
@@ -127,6 +140,7 @@ const files = [
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Media-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Buttons-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/List-node.vue',
+    'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/LocationRequest-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/AddToGroup-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/RemoveFromGroup-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/ResubscribeMarketing-node.vue',

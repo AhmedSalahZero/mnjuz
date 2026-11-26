@@ -6,7 +6,9 @@ use App\Models\Campaign;
 use App\Models\CampaignLog;
 use App\Models\CampaignMessageAttempt;
 use App\Models\Chat;
+use App\Models\Organization;
 use App\Services\CampaignRetryService;
+use App\Services\CampaignSendPace;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -61,14 +63,41 @@ class ProcessCampaignMessagesJob implements ShouldQueue
             }
 
             $campaignsTouched = [];
+            $pace = app(CampaignSendPace::class);
+            $pauseMinutes = $this->pauseMinutesByOrganization($organizationChannels);
+
+            // حدّ رسائل الشهر: يُسأل مرّة لكل منشأة في الدورة.
+            $limitReached = [];
 
             foreach ($organizationChannels as $organizationChannel) {
+                $organizationId = (int) $organizationChannel->organization_id;
                 $channel = (string) $organizationChannel->channel;
-                $logs = $this->pendingLogsForChannel(
-                    (int) $organizationChannel->organization_id,
+                $organizationPause = $pauseMinutes[$organizationId] ?? CampaignSendPace::DEFAULT_PAUSE_MINUTES;
+
+                // نفد حدّ رسائل الشهر: ما بقي من حملات القناة يفشل الآن بسببه
+                // (message_limit_reached) وتكتمل، ويُعاد يدوياً حين يتّسع الحدّ.
+                if ($channel !== \App\Services\Messaging\Channel::EMAIL
+                    && ($limitReached[$organizationId] ??= \App\Services\SubscriptionService::hasReachedMonthlyMessageLimit($organizationId))) {
+                    foreach (\App\Services\Subscription\CampaignMessageLimit::closePending($organizationId, $channel) as $campaignId) {
+                        $campaignsTouched[$campaignId] = true;
+                    }
+
+                    continue;
+                }
+
+                // «المدة بين كل 10 جهات اتصال»: القناة تنتظر فلا يخرج منها شيء.
+                $limit = $pace->allowance(
+                    $organizationId,
                     $channel,
-                    max(1, (int) config("campaigns.channel_batch_sizes.{$channel}", $batchSize))
+                    max(1, (int) config("campaigns.channel_batch_sizes.{$channel}", $batchSize)),
+                    $organizationPause
                 );
+
+                if ($limit <= 0) {
+                    continue;
+                }
+
+                $logs = $this->pendingLogsForChannel($organizationId, $channel, $limit);
 
                 foreach ($logs as $log) {
                     ProcessSingleCampaignLogJob::dispatch($log)
@@ -76,6 +105,8 @@ class ProcessCampaignMessagesJob implements ShouldQueue
 
                     $campaignsTouched[$log->campaign_id] = true;
                 }
+
+                $pace->record($organizationId, $channel, $logs->count(), $organizationPause);
             }
 
             foreach (array_keys($campaignsTouched) as $campaignId) {
@@ -254,6 +285,24 @@ class ProcessCampaignMessagesJob implements ShouldQueue
             ->orderBy('campaigns.channel')
             ->toBase()
             ->get();
+    }
+
+    /**
+     * مدة الانتظار لكل منشأة في الدورة، باستعلام واحد لها كلّها.
+     *
+     * @param  \Illuminate\Support\Collection<int, object{organization_id: int, channel: string}>  $organizationChannels
+     * @return array<int, int>
+     */
+    private function pauseMinutesByOrganization($organizationChannels): array
+    {
+        $organizationIds = $organizationChannels->pluck('organization_id')->map(fn ($id) => (int) $id)->unique()->values();
+
+        return Organization::whereIn('id', $organizationIds)
+            ->pluck('metadata', 'id')
+            ->map(fn ($metadata) => CampaignSendPace::pauseMinutes(
+                is_array($metadata) ? $metadata : (json_decode((string) $metadata, true) ?: [])
+            ))
+            ->all();
     }
 
     private function pendingLogsForChannel(int $organizationId, string $channel, int $batchSize)

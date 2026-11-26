@@ -40,18 +40,26 @@ class CampaignResendService
     {
         // البريد بلا محادثة ولا webhook: الفشل النهائي (عنوان مرفوض، ملغى
         // الاشتراك…) مكتوب على السجلّ نفسه ولا يُعاد.
-        if (Campaign::whereKey($campaignId)->value('channel') === \App\Services\Messaging\Channel::EMAIL) {
-            return CampaignLog::where('campaign_id', $campaignId)
-                ->where('status', 'failed')
+        //
+        // ومن انسحب من التسويق (قبل الفشل أو بعده) لا يُعاد إليه: زرّ «إعادة
+        // إرسال الفاشل» كان يُرسل لمن طلب الإيقاف، ويعدّه في الرقم على الزرّ.
+        $campaign = Campaign::whereKey($campaignId)->first(['id', 'organization_id', 'channel']);
+
+        if ($campaign?->channel === \App\Services\Messaging\Channel::EMAIL) {
+            $failed = MarketingOptOut::whereNotClosedByOptOut(
+                CampaignLog::where('campaign_id', $campaignId)->where('status', 'failed')
+            );
+
+            return MarketingOptOut::whereAddressNotOptedOut($failed, (int) $campaign->organization_id)
                 ->get(['id', 'metadata'])
                 ->reject(fn (CampaignLog $log) => \App\Services\Email\EmailCampaignSender::isPermanentFailure($log->getRawOriginal('metadata')))
                 ->pluck('id')
                 ->values();
         }
 
-        $logs = CampaignLog::where('campaign_id', $campaignId)
-            ->where('status', 'failed')
-            ->pluck('chat_id', 'id');
+        $logs = MarketingOptOut::whereNotClosedByOptOut(
+            CampaignLog::where('campaign_id', $campaignId)->where('status', 'failed')
+        )->pluck('chat_id', 'id');
 
         if ($logs->isEmpty()) {
             return collect();

@@ -259,6 +259,34 @@ class EmailCampaignTest extends CampaignTestCase
         $this->assertStringContainsString('"code":"opted_out"', (string) $log->getRawOriginal('metadata'));
     }
 
+    /**
+     * انسحابٌ من التسويق أثناء الحملة على صفٍّ آخر للعنوان (تيليجرام مثلاً):
+     * الجمهور يستبعد العنوان كلّه إن انسحب أيّ صفّ له، والإرسال يحترم ذلك
+     * لمن انسحب بعد إنشاء السجلّات.
+     */
+    public function test_an_address_opted_out_on_another_row_mid_campaign_is_not_emailed(): void
+    {
+        $this->customer('+966500000002', 'نورة', ['email' => 'a@x.com']);
+        $this->customer('+966500000003', 'سالم', ['email' => 'b@x.com']);
+        config(['campaigns.channel_batch_sizes.email' => 1]);
+
+        $this->createFromWeb($this->emailForm())->assertRedirect();
+        $this->createLogsWithoutSending();
+        $this->dispatcherTick();
+
+        $sentFirst = $this->recipients()[0];
+        $other = $sentFirst === 'a@x.com' ? 'b@x.com' : 'a@x.com';
+        $telegramRow = $this->customer('', 'نفس الشخص', ['email' => strtoupper($other), 'channel' => 'telegram', 'channel_identifier' => '4242', 'phone' => null]);
+        (new \Modules\FlowBuilder\Services\ActionExecutionService($this->organization->id))->executeAction('remove_from_group', [], $telegramRow);
+
+        $this->dispatcherTick();
+
+        $this->assertSame([$sentFirst], $this->recipients());
+        $log = CampaignLog::whereHas('contact', fn ($q) => $q->where('email', $other))->first();
+        $this->assertSame('failed', $log->status);
+        $this->assertStringContainsString('"code":"marketing_opted_out"', (string) $log->getRawOriginal('metadata'));
+    }
+
     public function test_stats_count_sent_and_failed_without_any_chat_rows(): void
     {
         $this->customer('+966500000002', 'نورة', ['email' => 'a@x.com']);

@@ -34,7 +34,7 @@ class Tfa implements ValidationRule
       $verify = $tfa->verifyCode($this->userSecret, $value);
 
       if (!$verify) {
-        $fail('Invalid token');
+        $fail(__('Invalid token'));
       }
     }
   }

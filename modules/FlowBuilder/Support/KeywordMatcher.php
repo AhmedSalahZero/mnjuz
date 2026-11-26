@@ -42,7 +42,7 @@ final class KeywordMatcher
      */
     public static function matches(string $message, ?string $keywords): bool
     {
-        $text = self::normalizeText($message);
+        $text = self::fold(self::normalizeText($message));
 
         if ($text === '') {
             return false;
@@ -51,12 +51,43 @@ final class KeywordMatcher
         $padded = ' ' . $text . ' ';
 
         foreach (self::split($keywords) as $keyword) {
+            $keyword = self::fold($keyword);
+
+            // كلمةٌ من تشكيل وحده تصير فارغة: لا تُطابق كل رسالة.
+            if ($keyword === '') {
+                continue;
+            }
+
             if ($keyword === $text || str_contains($padded, ' ' . $keyword . ' ')) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * الحرف العربي لا هيئة كتابته، عند المطابقة وحدها.
+     *
+     * مسار الإيقاف في المنشأة 92 كلمته «ايقاف تلقي الأعلانات»، وزرّ القالب
+     * «إيقاف تلقي الإعلانات»: مئات الضغطات لم تُشغّله، فلم يُعلَّم أحد منسحباً.
+     * الهمزات على الألف، والتاء المربوطة، والألف المقصورة، والياء الفارسية،
+     * والتشكيل والتطويل — يكتبها كلٌّ على هواه ولوحة مفاتيحه.
+     *
+     * split() وnormalize() لا تمرّان به: التاجر يرى كلمته كما كتبها.
+     */
+    private static function fold(string $text): string
+    {
+        // التشكيل (فتحة… سكون، والمدّة والهمزة فوق/تحت الحرف) والألف الخنجرية والتطويل.
+        $text = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $text) ?? $text;
+
+        $text = strtr($text, [
+            'أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا',
+            'ة' => 'ه',
+            'ى' => 'ي', 'ی' => 'ي',
+        ]);
+
+        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
     }
 
     /** أحرف صغيرة، وعلامات الترقيم فراغات (الرموز كالإيموجي تبقى: قد تكون هي الكلمة). */

@@ -22,6 +22,15 @@ class FlowExecutionService
     private $whatsappService;
     private $organizationId;
 
+    /**
+     * نصّ زرّ القالب الذي ضغطه العميل (رسالة type=button)، أو null.
+     *
+     * AutoReplyService يمرّر payload الزرّ رسالةً — وهو «القيمة» التي كتبها
+     * التاجر في الحملة، لا ما رآه العميل. في الإنتاج كانت «1» لزرّ «غير مهتم»،
+     * فلم يعمل مسار الإيقاف لمن ضغطه. findFlowByKeyword يجرّب النصّ بعد القيمة.
+     */
+    private ?string $buttonLabel = null;
+
     public function __construct($organizationId)
     {
         $this->organizationId = $organizationId;
@@ -64,6 +73,7 @@ class FlowExecutionService
         // النصّ كما كتبه العميل: يُصغَّر داخل المطابقة وحدها. التصغير هنا كان
         // يحفظ «John Smith» في update_contact «john smith» ويُرسله للـ webhook.
         $message = trim((string) $message);
+        $this->buttonLabel = $this->templateButtonLabel($chat);
 
         // Find the current step for the user in the flow
         $flowData = FlowUserData::where('contact_id', $chat->contact_id)->first();
@@ -85,15 +95,40 @@ class FlowExecutionService
             $flowData = null;
         }
 
+        // مسار «إعادة التشغيل» يسبق جلسةً متوقّفة في مسار آخر.
+        //
+        // جهة اتصال انتهت في مسار الكلمة «menu» (أو تُركت على سؤاله) ثم عادت
+        // بعد يومين: جلسة ذلك المسار بلا مدّة فلا تنتهي، فكانت تبتلع الرسالة،
+        // وما بعدها لا انقطاع قبله يُقاس، فلا يعمل الترحيب أبداً.
+        //
+        // الموقع المُرسَل جوابٌ لخطوة «طلب الموقع» ولو بعد يوم، ولا يبدأ مساراً،
+        // فلا تُهجر الجلسة من أجله.
+        if ($flowData && $this->inboundType($chat) !== 'location' && $this->sessionYieldsToRerun($flowData, $chat)) {
+            FlowUserData::where('contact_id', $chat->contact_id)->delete();
+            $flowData = null;
+        }
+
+        // الموقع المُشارَك جوابُ خطوة «طلب الموقع» وحدها: لا يبدأ مساراً ولا
+        // يبدّله. كان لا يصل إلى الأتمتة أصلاً، فيبقى كذلك في كل ما عداها.
+        $isSharedLocation = $this->inboundType($chat) === 'location';
+
         if ($flowData) {
             if ($this->processFlow($chat, $isNewContact, $flowData, $chat->contact_id, $message)) {
                 return true;
+            }
+
+            if ($isSharedLocation) {
+                return false;
             }
 
             // The flow did not take the message: a keyword may switch to (or restart) a flow.
             $keywordFlow = $this->findFlowByKeyword($message, (int) $chat->organization_id, $chat->channel ?? null);
 
             return $keywordFlow ? $this->startFlow($chat, $isNewContact, $keywordFlow->id, $message) : false;
+        }
+
+        if ($isSharedLocation) {
+            return false;
         }
 
         $flow = $this->resolveTriggeredFlow($chat, $isNewContact, $message);
@@ -135,6 +170,9 @@ class FlowExecutionService
      */
     public function resolveTriggeredFlow($chat, $isNewContact, $message)
     {
+        // يُستدعى مباشرةً أيضاً (لا عبر executeFlow): نصّ الزرّ لهذه الرسالة لا لسابقتها.
+        $this->buttonLabel = $this->templateButtonLabel($chat);
+
         // ترحيب الموقع غير ترحيب واتساب: المسار يبدأ على قنواته وحدها.
         $flowQuery = Flow::where('organization_id', $chat->organization_id)
             ->where('status', 'active')
@@ -251,6 +289,48 @@ class FlowExecutionService
         $minutes = $this->minutesSince($flowData->updated_at, $chat);
 
         return $minutes !== null && $minutes >= $timeout;
+    }
+
+    /**
+     * هل تُترك جلسةٌ متوقّفة لمسار «إعادة تشغيل» حلّ موعده؟
+     *
+     * الشروط معاً:
+     *   - مسار إعادة تشغيل حلّ موعده: انقطاع جهة الاتصال منذ رسالتها السابقة
+     *     لا يقلّ عن مدّته (findTimedOutFlow بقيوده: المنشأة والقناة والنشر).
+     *   - والجلسة لم تتحرّك طوال تلك المدّة: سؤالٌ وصلها قبل ساعة (بعد تأخير
+     *     مثلاً) جوابه له، ولو طال صمتها قبله.
+     *   - وليست واقفة على تأخير: مهمّته المؤجّلة ستُكملها في موعدها.
+     *
+     * المنشأة التي لا مسار إعادة تشغيل عندها لا يتغيّر عندها شيء.
+     */
+    private function sessionYieldsToRerun($flowData, $chat): bool
+    {
+        // أرخص سؤال أولاً: أكثر المنشآت بلا مسار إعادة تشغيل.
+        $hasRerunFlow = Flow::where('organization_id', $chat->organization_id)
+            ->where('status', 'active')
+            ->whereIn('trigger', ['first_message', 'new_contact'])
+            ->where('trigger_timeout', '>', 0)
+            ->exists();
+
+        if (!$hasRerunFlow) {
+            return false;
+        }
+
+        $rerun = $this->findTimedOutFlow($chat);
+
+        if (!$rerun) {
+            return false;
+        }
+
+        $idle = $this->minutesSince($flowData->updated_at, $chat);
+
+        if ($idle === null || $idle < (int) $rerun->trigger_timeout) {
+            return false;
+        }
+
+        $metadata = json_decode((string) Flow::whereKey($flowData->flow_id)->value('metadata'), true) ?: [];
+
+        return !$this->isDelayNode($this->findNodeById($metadata, $flowData->current_step));
     }
 
     /**
@@ -407,6 +487,19 @@ class FlowExecutionService
             return false;
         }
 
+        // خطوة «طلب الموقع»: على واتساب جوابها موقعٌ يشاركه العميل لا نصّ،
+        // والموقع لا يُجيب غيرها (لا يُعيد سؤال أزرار ولا يمضي بعد نصّ).
+        // وفي القنوات التي لا زرّ موقع فيها يمضي المسار مع أيّ ردّ (null).
+        $currentNode = $this->findNodeById($metadata, $flowData->current_step);
+        $waitsForLocation = $this->isLocationRequestFields($currentNode['data']['metadata']['fields'] ?? []);
+        $isSharedLocation = $this->inboundType($chat) === 'location';
+
+        if ($isSharedLocation && !$waitsForLocation) {
+            return false;
+        }
+
+        $locationReply = $waitsForLocation && $this->sharesLocationByButton($contact) ? $isSharedLocation : null;
+
         // Process nodes continuously until we encounter a message node
         $maxIterations = 50; // Prevent infinite loops
         $iteration = 0;
@@ -431,7 +524,7 @@ class FlowExecutionService
                 }
             } else {
                 // Get the current node metadata
-                $metadataArray = $this->findEdgesBySource($edges, $flowData->current_step, $message);
+                $metadataArray = $this->findEdgesBySource($edges, $flowData->current_step, $message, $locationReply);
             }
 
             if (empty($metadataArray)) {
@@ -534,7 +627,8 @@ class FlowExecutionService
 
         $node = $this->findNodeById($metadata, $flowData->current_step);
         $fields = $node['data']['metadata']['fields'] ?? [];
-        $asksForChoice = $node !== null && $this->choiceHandle($fields, $message) !== false;
+        $asksForChoice = $node !== null
+            && ($this->choiceHandle($fields, $message) !== false || $this->isLocationRequestFields($fields));
 
         if ($asksForChoice && (int) ($flowData->unmatched_replies ?? 0) < 1
             && $this->processMessageNode($node, $contact, $flowData, $contactId)) {
@@ -658,7 +752,7 @@ class FlowExecutionService
         }
 
         // قبل الإرسال لا داخله: نصٌّ فارغ لا تُصلحه إعادة المحاولة.
-        if ($type === 'text' && trim($message) === '') {
+        if (in_array($type, ['text', WhatsappService::TYPE_LOCATION_REQUEST], true) && trim($message) === '') {
             Log::error('Flow text node is missing body text', [
                 'flow_id' => $flowData->flow_id,
                 'contact_id' => $contactId,
@@ -710,6 +804,11 @@ class FlowExecutionService
                         $footer,
                         $buttonLabel
                     );
+                    break;
+
+                // رسالة طلب الموقع. القنوات الأخرى ترسلها نصّاً (ChannelAutomationTransport).
+                case WhatsappService::TYPE_LOCATION_REQUEST:
+                    $response = $sender->sendMessage($contact->uuid, $message, 0, WhatsappService::TYPE_LOCATION_REQUEST);
                     break;
             }
 
@@ -1216,7 +1315,12 @@ class FlowExecutionService
         return str_replace('-', '_', (string) ($node['data']['actionType'] ?? '')) === 'assign_agent';
     }
 
-    private function findEdgesBySource($edges, $sourceId, $message)
+    /**
+     * @param  bool|null  $locationReply  جوابٌ على خطوة «طلب الموقع»: هل هو
+     *         موقعٌ مُشارَك؟ null حين لا تنطبق (قناة بلا زرّ موقع، أو ليست
+     *         الخطوة التي ينتظر عندها العميل).
+     */
+    private function findEdgesBySource($edges, $sourceId, $message, ?bool $locationReply = null)
     {
         $sourceId = (string) $sourceId;
 
@@ -1236,6 +1340,13 @@ class FlowExecutionService
         }
 
         $fields = $matchingEdges[0]['sourceNode']['data']['metadata']['fields'] ?? [];
+
+        // خطوة «طلب الموقع» لها مخرج واحد: الموقع يمضي إليه، وغيره لا يطابق
+        // (فيُعاد الطلب مرّة كما في الأزرار).
+        if ($locationReply !== null && $this->isLocationRequestFields($fields)) {
+            return $locationReply ? ($matchingEdges[0]['targetNode'] ?? []) : [];
+        }
+
         $handle = $this->choiceHandle($fields, (string) $message);
 
         // عقدة ليست خيارات (نصّ، وسائط، رابط، إجراء، بداية): تمضي إلى ما بعدها
@@ -1312,6 +1423,63 @@ class FlowExecutionService
         return null;
     }
 
+    /** حقول خطوة «طلب الموقع». */
+    private function isLocationRequestFields($fields): bool
+    {
+        return is_array($fields) && ($fields['type'] ?? null) === WhatsappService::TYPE_LOCATION_REQUEST;
+    }
+
+    /**
+     * نوع الرسالة الواردة (text، location…) من الـ chat، أو null.
+     *
+     * استئناف التأخير والتحويل يمرّران كائناً بلا metadata: لا رسالة واردة.
+     */
+    private function inboundType($chat): ?string
+    {
+        $metadata = is_object($chat) ? ($chat->metadata ?? null) : null;
+        $decoded = is_string($metadata) ? json_decode($metadata, true) : (is_array($metadata) ? $metadata : null);
+
+        return is_array($decoded) && is_string($decoded['type'] ?? null) ? $decoded['type'] : null;
+    }
+
+    /** هل تعرض قناة جهة الاتصال زرّ «إرسال الموقع»؟ واتساب وحده اليوم. */
+    private function sharesLocationByButton($contact): bool
+    {
+        return AutomationTransport::isWhatsapp($contact);
+    }
+
+    /**
+     * هل جلسة جهة الاتصال واقفة على خطوة «طلب الموقع»؟
+     *
+     * بشروط executeFlow نفسها: وحدة مفعّلة، وجلسة لم تنقضِ مهلتها، ومسار
+     * منشور. فلا يُوقظ الموقعُ جلسةً كانت ستُهجر.
+     */
+    public function isAwaitingLocation($chat): bool
+    {
+        if (!CustomHelper::isModuleEnabled('Flow builder', $chat->organization_id)) {
+            return false;
+        }
+
+        $flowData = FlowUserData::where('contact_id', $chat->contact_id)->first();
+
+        if (!$flowData || $this->sessionHasExpired($flowData, $chat)) {
+            return false;
+        }
+
+        $flow = Flow::where('id', $flowData->flow_id)
+            ->where('status', 'active')
+            ->whereNull('deleted_at')
+            ->first();
+
+        if (!$flow) {
+            return false;
+        }
+
+        $node = $this->findNodeById(json_decode((string) $flow->metadata, true) ?: [], $flowData->current_step);
+
+        return $this->isLocationRequestFields($node['data']['metadata']['fields'] ?? []);
+    }
+
     /**
      * عقدة المسار بمعرّفها: من مصفوفة العقد، وإلا من نسخها داخل الحواف.
      */
@@ -1371,7 +1539,32 @@ class FlowExecutionService
             }
         }
 
+        // ضغطة زرّ قالب لم تطابق قيمتُه مساراً: نصّه كما رآه العميل. القيمة
+        // أولاً على كل المسارات، فتاجرٌ يوجّه أزراره بقيمها لا يتغيّر عليه شيء.
+        $label = $this->buttonLabel;
+        if ($label !== null && $label !== trim($msg)) {
+            foreach ($flows as $flow) {
+                if (KeywordMatcher::matches($label, $flow->keywords)) {
+                    return $flow;
+                }
+            }
+        }
+
         return null;
+    }
+
+    /** نصّ زرّ الردّ السريع في القالب (type=button)، أو null لأيّ رسالة أخرى. */
+    private function templateButtonLabel($chat): ?string
+    {
+        $metadata = json_decode((string) ($chat->metadata ?? ''), true);
+
+        if (!is_array($metadata) || ($metadata['type'] ?? null) !== 'button') {
+            return null;
+        }
+
+        $text = trim((string) ($metadata['button']['text'] ?? ''));
+
+        return $text !== '' ? $text : null;
     }
 
     /**

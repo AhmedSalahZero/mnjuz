@@ -114,7 +114,7 @@
                         v-model="editForm.config.smtp_host"
                         :label="$t('SMTP Host')"
                         type="text"
-                        placeholder="e.g., smtp.gmail.com"
+                        :placeholder="$t('e.g. {example}', { example: 'smtp.gmail.com' })"
                         required
                       />
                     </div>

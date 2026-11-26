@@ -103,7 +103,7 @@
 						<div class="w-[80%]">
 							<FormSelect v-model="form.response_type" @update:modelValue="clearResponse"
 								:options="responseOptions" :error="form.errors.response_type" :class="'sm:col-span-6'"
-								:placeholder="'Select Type'" />
+								:placeholder="$t('Select Type')" />
 						</div>
 					</div>
 				</div>
@@ -135,7 +135,7 @@
 								<div class="flex items-center">
 									<button type="button" @click="isModalOpen = true"
 										class="bg-slate-100 px-2 py-1 rounded-md text-sm flex items-center gap-x-1 shadow-sm">
-										Add Variable <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"
+										{{ $t('Add Variable') }} <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"
 											viewBox="0 0 24 24">
 											<path fill="none" stroke="currentColor" stroke-linecap="round"
 												stroke-linejoin="round" stroke-width="1.5"
@@ -201,7 +201,7 @@
 						<div class="w-[80%]">
 							<FormSelectCombo v-model="form.response" :loadOptions="loadTemplates"
 								:error="form.errors.response" :class="'sm:col-span-6 mb-10'"
-								:placeholder="'Select Template'" />
+								:placeholder="$t('Select Template')" />
 							<button type="submit"
 								class="float-right flex items-center space-x-4 rounded-md bg-black px-3 py-2 text-sm text-white shadow-sm hover:bg-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
 								{{ $t('Save') }}
@@ -283,8 +283,7 @@
 	</AppLayout>
 	<Modal :label="$t('Select variable')" :isOpen="isModalOpen">
 		<div class="flex bg-slate-50 p-2 rounded-md mt-3">
-			<span class="font-light text-sm">Select a placeholder to add to your response. The placeholder will replace
-				itself with the actual data.</span>
+			<span class="font-light text-sm">{{ $t('Select a placeholder to add to your response. The placeholder will replace itself with the actual data.') }}</span>
 		</div>
 		<div class="mt-2 grid grid-cols-1 gap-x-6">
 			<div class="pt-3 grid grid-cols-2 gap-x-2 text-sm gap-y-1">

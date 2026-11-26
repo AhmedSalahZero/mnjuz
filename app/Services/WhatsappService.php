@@ -55,6 +55,9 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
         BroadcastProvider::apply();
     }
 
+	/** @var array<string, array{index: int, uuid: string}|null> زرّ «طلب الموقع» لكل قالب (withLocationRequestPayload). */
+	private array $locationButtonCache = [];
+
 	/** نوع رسالة طلب الموقع كما نمرّره داخلياً إلى sendMessage. */
 	public const TYPE_LOCATION_REQUEST = 'location request';
 
@@ -237,7 +240,8 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
 		$buttonLabel = null,
 		$messageUUID = null,
 		$tempMessageId = null,
-		$location = null
+		$location = null,
+		array $chatMetadata = []
 	) {
 		$contact = Contact::where('uuid', $contactUuId)
 			->where('organization_id', $this->organizationId)
@@ -320,6 +324,11 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
 					'type' => 'location',
 					'location' => $locationPayload['location'],
 				];
+			}
+			// علامات يطلبها المُرسِل الآلي (busy_notice مثلاً) — كـ location_request
+			// أعلاه: تُضاف إلى ما يُحفظ ولا تغيّر ما يُرسل.
+			if ($chatMetadata !== []) {
+				$response = array_replace($response, $chatMetadata);
 			}
 			$chat = Chat::create([
 				'organization_id' => $contact->organization_id,
@@ -491,7 +500,7 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
         $requestData['recipient_type'] = 'individual';
         $requestData['to'] = $contact->phone;
         $requestData['type'] = 'template';
-        $requestData['template'] = $templateContent;
+        $requestData['template'] = $this->withLocationRequestPayload($templateContent);
 
         $responseObject = $this->sendHttpRequest('POST', $url, $requestData, $headers);
 		// logger('responseObject: ' . json_encode($responseObject));
@@ -567,6 +576,59 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
 			return $result;
 		}
         
+    }
+
+    /**
+     * زرّ «طلب الموقع»: payload محجوز على زرّه، أيّاً كان مسار الإرسال.
+     *
+     * المحادثة والحملات والـ API وتطبيق الجوال تمرّ كلّها بهذه الدالّة، فالحقن
+     * هنا وحده. والقالب بلا الزرّ — أو أيّ تعثّر في القراءة — يُرجع الحمولة
+     * كما وصلت حرفاً بحرف: لا شيء هنا يستحقّ أن يُفشل إرسالاً.
+     */
+    private function withLocationRequestPayload($templateContent)
+    {
+        try {
+            $content = \App\Services\LocationRequest\TemplateLocationButton::normalizeContent($templateContent);
+            $name = $content['name'] ?? null;
+            $language = $content['language']['code'] ?? null;
+
+            if (!is_string($name) || !is_string($language)) {
+                return $templateContent;
+            }
+
+            // مرّة لكل قالب في عمر الخدمة: الحملة ترسل القالب نفسه آلاف المرّات
+            // بالخدمة نفسها، فلا استعلام لكل رسالة.
+            $cacheKey = $name . '|' . $language;
+
+            if (!array_key_exists($cacheKey, $this->locationButtonCache)) {
+                $template = Template::where('organization_id', $this->organizationId)
+                    ->where('name', $name)
+                    ->where('language', $language)
+                    ->whereNull('deleted_at')
+                    ->whereNotNull('location_request')
+                    ->first(['uuid', 'metadata', 'location_request']);
+
+                $config = $template ? \App\Services\LocationRequest\TemplateLocationButton::decode($template->location_request) : null;
+                $index = $config ? \App\Services\LocationRequest\TemplateLocationButton::buttonIndex($template->metadata, $config['text']) : null;
+
+                $this->locationButtonCache[$cacheKey] = $index === null ? null : ['index' => $index, 'uuid' => (string) $template->uuid];
+            }
+
+            $button = $this->locationButtonCache[$cacheKey];
+
+            if ($button === null) {
+                return $templateContent;
+            }
+
+            return \App\Services\LocationRequest\TemplateLocationButton::inject($content, $button['index'], $button['uuid']);
+        } catch (\Throwable $e) {
+            Log::warning('Location request payload could not be added to the template', [
+                'organization_id' => $this->organizationId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return $templateContent;
+        }
     }
 
     private function getMediaIdFromCampaign($campaignId){
@@ -943,18 +1005,12 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
         return trim((string) clean($messageContent));
     }
 
+    /**
+     * المُحلِّل نفسه الذي بنى القالب لـ Meta (TemplateTrait)، فتعرض المحادثة
+     * ما وصل العميل — حقول المنشأة المخصّصة أيضاً.
+     */
     private function getParameters($contact, $parameter){
-        if($parameter === 'first name'){
-            return $contact->first_name;
-        } else if($parameter === 'last name'){
-            return $contact->last_name;
-        } else if($parameter === 'name'){
-            return $contact->first_name . ' ' . $contact->last_name;
-        } else if($parameter === 'email'){
-            return $contact->email;
-        } else if($parameter === 'phone'){
-            return $contact->phone;
-        }
+        return $contact ? \App\Services\TemplateDynamicFields::resolve($contact, (string) ($parameter ?? '')) : null;
     }
 
     /**
@@ -1326,7 +1382,11 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
         );
     }
 
-    public function createTemplate(Request $request)
+    /**
+     * @param  array{text: string, body: string}|null  $locationRequest  زرّ «طلب الموقع»
+     *         (TemplateLocationButton). يُحفظ مع الصفّ نفسه بعد قبول Meta.
+     */
+    public function createTemplate(Request $request, ?array $locationRequest = null)
     {
         $url = "https://graph.facebook.com/{$this->apiVersion}/{$this->wabaId}/message_templates";
         
@@ -1494,7 +1554,9 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
             ];
         }
 
-        $client = new Client();
+        // من الحاوية لا new، كبقية طلبات Graph: السلوك في الإنتاج واحد،
+        // وتستطيع الاختبارات اعتراض الطلب بدل أن يخرج إلى الشبكة.
+        $client = app(Client::class);
         $responseObject = new \stdClass();
 
         //\Log::info($requestData);
@@ -1521,6 +1583,7 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
             $template->category = $request->category;
             $template->language = $request->language;
             $template->metadata = json_encode($requestData);
+            $template->location_request = \App\Services\LocationRequest\TemplateLocationButton::encode($locationRequest);
             $template->status = $responseObject->data->status;
             $template->created_by = auth()->user()->id;
             $template->created_at =now();
@@ -1598,7 +1661,11 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
         return $responseObject;
     }
 
-    public function updateTemplate(Request $request, $uuid)
+    /**
+     * @param  array{text: string, body: string}|null  $locationRequest  زرّ «طلب الموقع»
+     *         بعد التعديل، وnull يمسحه (أُزيل الزرّ). لا يُكتب إلا إن قبلت Meta.
+     */
+    public function updateTemplate(Request $request, $uuid, ?array $locationRequest = null)
     {
         $responseObject = new \stdClass();
 
@@ -1791,7 +1858,7 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
             ];
         }
 
-        $client = new Client();
+        $client = app(Client::class);
         $responseObject = new \stdClass();
 
         try {
@@ -1813,6 +1880,7 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
                 $template->organization_id = session()->get('current_organization');
                 $template->category = $template->status == 'APPROVED' ? $template->category : $request->category;
                 $template->status = 'PENDING';
+                $template->location_request = \App\Services\LocationRequest\TemplateLocationButton::encode($locationRequest);
                 $template->created_by = auth()->user()->id;
                 $template->updated_at = now(); // No need to set `created_at` when updating
                 $template->save();

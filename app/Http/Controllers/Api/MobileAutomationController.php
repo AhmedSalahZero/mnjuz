@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\Concerns\MobileApi;
 use App\Http\Controllers\Controller;
 use App\Models\AutoReply;
 use App\Services\ActivityLogger;
+use App\Services\AutoReplyService;
+use App\Services\WhatsappService;
 use App\Services\Messaging\AutomationChannels;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,8 +28,14 @@ class MobileAutomationController extends Controller
 {
     use MobileApi;
 
-    /** أنواع الردّ التي يقبلها التطبيق: نصّ فقط في هذه النسخة. */
-    private const SUPPORTED_RESPONSE_TYPES = ['text'];
+    /**
+     * أنواع الردّ التي يقبلها التطبيق: النصّ وطلب الموقع. كلاهما نصٌّ بلا ملف،
+     * ويُحفظان بشكل الويب نفسه (AutoReplyService::store).
+     */
+    private const SUPPORTED_RESPONSE_TYPES = ['text', AutoReplyService::REPLY_LOCATION_REQUEST];
+
+    /** حدّ نصّ الردّ: 4096 للرسالة النصّية، و1024 لمتن طلب الموقع (حدّ Meta). */
+    private const RESPONSE_MAX = 4096;
 
     public function index(Request $request): JsonResponse
     {
@@ -159,7 +167,9 @@ class MobileAutomationController extends Controller
             'trigger' => 'required|string|max:255',
             'match_criteria' => 'required|in:exact match,contains',
             'response_type' => 'required|in:' . implode(',', self::SUPPORTED_RESPONSE_TYPES),
-            'response' => 'required|string|max:4096',
+            'response' => 'required|string|max:' . ($request->input('response_type') === AutoReplyService::REPLY_LOCATION_REQUEST
+                ? WhatsappService::LOCATION_REQUEST_MAX_BODY
+                : self::RESPONSE_MAX),
             // اختياريّ: نسخ التطبيق التي لا تعرف القنوات لا تُسقط ما اختاره
             // التاجر من الويب، والإنشاء بلا قنوات يأخذ القنوات الافتراضية (defaults).
             'channels' => 'sometimes|array|min:1',

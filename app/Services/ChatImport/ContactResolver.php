@@ -2,6 +2,7 @@
 
 namespace App\Services\ChatImport;
 
+use App\Services\MarketingOptOut;
 use App\Services\PhoneService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -89,6 +90,10 @@ final class ContactResolver
         }
 
         $now = now()->utc()->toDateTimeString();
+        // الإدراج بالجملة لا يمرّ بـ ContactObserver::creating: رقمٌ انسحب من
+        // التسويق في المنشأة (ولو حُذف صفّه) يُنشأ منسحباً. خريطةٌ واحدة لا
+        // استعلامٌ لكل رقم، والمفتاح في كل صفّ: الإدراج بالجملة يشترط أعمدةً واحدة.
+        $optedOut = app(MarketingOptOut::class)->optedOutNumbers($this->organizationId);
         $rows = [];
         foreach ($missing as $phone => $name) {
             $rows[] = [
@@ -97,6 +102,7 @@ final class ContactResolver
                 'first_name' => $name,
                 'phone' => $phone,
                 'formatted_phone' => mb_substr((string) PhoneService::formatForDisplay($phone), 0, 64),
+                'marketing_opted_out_at' => $optedOut[MarketingOptOut::phoneDigits($phone)] ?? null,
                 'created_by' => $userId,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -141,6 +147,7 @@ final class ContactResolver
     private function restoreTrashed(array $phones): array
     {
         $restored = [];
+        $optedOut = null;
 
         foreach (array_chunk($phones, self::CHUNK) as $chunk) {
             $rows = DB::table('contacts')
@@ -148,17 +155,28 @@ final class ContactResolver
                 ->whereNotNull('deleted_at')
                 ->whereIn('phone', $chunk)
                 ->orderByDesc('id')
-                ->get(['id', 'phone']);
+                ->get(['id', 'phone', 'marketing_opted_out_at']);
 
             foreach ($rows as $row) {
                 if (isset($restored[$row->phone])) {
                     continue;
                 }
 
-                DB::table('contacts')->where('id', $row->id)->update([
+                $changes = [
                     'deleted_at' => null,
                     'updated_at' => now()->utc()->toDateTimeString(),
-                ]);
+                ];
+
+                // كـ ContactObserver::restoring: انسحابُ الرقم على صفٍّ آخر يُورَّث.
+                if ($row->marketing_opted_out_at === null) {
+                    $optedOut ??= app(MarketingOptOut::class)->optedOutNumbers($this->organizationId);
+                    $inherited = $optedOut[MarketingOptOut::phoneDigits($row->phone)] ?? null;
+                    if ($inherited !== null) {
+                        $changes['marketing_opted_out_at'] = $inherited;
+                    }
+                }
+
+                DB::table('contacts')->where('id', $row->id)->update($changes);
                 $restored[$row->phone] = (int) $row->id;
             }
         }

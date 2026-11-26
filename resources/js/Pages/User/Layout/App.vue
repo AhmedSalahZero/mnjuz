@@ -36,6 +36,7 @@
 			</div>
 		</div>
 		<audio ref="audioPlayer" allow="autoplay"></audio>
+		<PlatformAnnouncementModal />
 	</div>
 </template>
 <script setup>
@@ -50,6 +51,7 @@ import { getOrJoinChatChannel } from '../../../echo'
 import { startAgentHeartbeat, stopAgentHeartbeat } from '@/Composables/agentHeartbeat'
 import MobileSidebar from "./MobileSidebar.vue"
 import Sidebar from "./Sidebar.vue"
+import PlatformAnnouncementModal from '@/Components/PlatformAnnouncementModal.vue'
 
 const { rtlClass, isRtl } = useRtl()
 

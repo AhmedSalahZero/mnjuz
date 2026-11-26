@@ -6,6 +6,7 @@
  * التسليم لذلك المستلِم وحده حفاظاً على صحّة التفاعل.
  */
 import {
+    CAMPAIGN_SKIP_EXPLANATIONS,
     explainWhatsappError,
     explainWhatsappErrorCode,
     firstWhatsappError,
@@ -79,8 +80,22 @@ is(explainWhatsappErrorCode('غير رقم'), '', 'كود غير رقمي')
 is(explainWhatsappErrorCode(null), '', 'كود null')
 ok(!hasWhatsappExplanation(424242), 'كود غير معروف')
 
+// سجلّ حملةٍ أُغلق بلا إرسال لأن جهة الاتصال انسحبت من التسويق: الكود نصّ لا
+// رقم (لا يُخلط بأكواد Meta)، والتاجر يقرأ السبب مترجَماً لا الإنجليزية الخام.
+const optedOut = explainWhatsappError(JSON.stringify({
+    message: 'This contact opted out of marketing messages.',
+    data: { error: { message: 'This contact opted out of marketing messages.', code: 'marketing_opted_out' } },
+}))
+ok(optedOut !== null, 'سجلّ الانسحاب يُشرح')
+is(optedOut?.code, null, 'لا كود Meta رقمي للانسحاب')
+ok(optedOut?.translatable === true, 'سبب الانسحاب مفتاح ترجمة')
+is(optedOut?.explanation, CAMPAIGN_SKIP_EXPLANATIONS.marketing_opted_out, 'شرح الانسحاب من قائمته')
+// كود نصّي مجهول يبقى نصّ الخطأ كما هو
+const smtp = explainWhatsappError({ data: { error: { message: 'SMTP down', code: 'email_not_connected' } } })
+ok(smtp?.translatable === false && smtp?.explanation === 'SMTP down', 'كود نصّي مجهول يُعرض كما هو')
+
 // كل شرح جملة كاملة لا مصطلح
-for (const [code, text] of Object.entries(WHATSAPP_ERROR_EXPLANATIONS)) {
+for (const [code, text] of Object.entries({ ...WHATSAPP_ERROR_EXPLANATIONS, ...CAMPAIGN_SKIP_EXPLANATIONS })) {
     ok(text.length > 30, `شرح الكود ${code} أقصر من أن يفيد`)
     ok(text.trim().endsWith('.'), `شرح الكود ${code} ليس جملة تامّة`)
 }

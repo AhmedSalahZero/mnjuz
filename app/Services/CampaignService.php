@@ -45,21 +45,13 @@ class CampaignService
         $channel = \App\Services\Messaging\CampaignChannels::normalize($request->channel ?? null)
             ?? \App\Services\Messaging\Channel::DEFAULT;
 
-        // بنطاق المنشأة: معرّف قالب أو مجموعة من منشأة أخرى كان يُقبل فتُرسل
-        // الحملة بقالب غيرها أو إلى جمهور غيرها.
-        $contactGroup = ContactGroup::where('uuid', $request->contacts)->where('organization_id', $organizationId)->whereNull('deleted_at')->first();
-
-        if ($request->contacts !== 'all' && !$contactGroup) {
-            throw ValidationException::withMessages([
-                'contacts' => __('The selected contact group is no longer available.'),
-            ]);
-        }
+        $audience = $this->resolveAudience($request, (int) $organizationId);
 
         // حملة قناة أخرى: رسالة حرّة بلا قالب ولا ترويسة. مسار مستقلّ
         // لأن ما تحته كلّه بناء قالب واتساب — معاملات الترويسة ورفع
         // وسائطها وتسجيلها في سجلّ الوسائط.
         if ($channel !== \App\Services\Messaging\Channel::WHATSAPP) {
-            return $this->storeChannelCampaign($request, (int) $organizationId, $channel, $contactGroup, $timezone);
+            return $this->storeChannelCampaign($request, (int) $organizationId, $channel, $audience, $timezone);
         }
 
         $template = Template::where('uuid', $request->template)->where('organization_id', $organizationId)->first();
@@ -80,7 +72,7 @@ class CampaignService
         }
 
         try {
-            return DB::transaction(function () use ($request, $organizationId, $template, $contactGroup, $timezone, $carouselDefinition, $carouselInput) {
+            return DB::transaction(function () use ($request, $organizationId, $template, $audience, $timezone, $carouselDefinition, $carouselInput) {
                 $historyService = app(CampaignMediaHistoryService::class);
                 //Request metadata
                 $mediaId = null;
@@ -218,12 +210,15 @@ class CampaignService
                 $campaign['organization_id'] = $organizationId;
                 $campaign['name'] = $request->name;
                 $campaign['template_id'] = $template->id;
-                $campaign['contact_group_id'] = $request->contacts === 'all' ? 0 : $contactGroup->id;
+                $campaign['audience'] = $audience['type'];
+                $campaign['contact_group_id'] = $audience['contact_group_id'];
                 $campaign['metadata'] = json_encode($metadata);
                 $campaign['created_by'] = auth()->user()->id;
                 $campaign['status'] = 'scheduled';
                 $campaign['scheduled_at'] = $scheduledAt;
                 $campaign->save();
+
+                $this->saveSelectedContacts($campaign, $audience['contact_ids']);
 
                 return $campaign;
             });
@@ -233,11 +228,83 @@ class CampaignService
                 'organization_id' => $organizationId,
                 'template' => $request->template,
                 'contacts' => $request->contacts,
+                'audience' => $audience['type'],
                 'user_id' => auth()->user()->id,
                 'stack_trace' => $e->getTraceAsString(),
             ]);
 
             throw $e;
+        }
+    }
+
+    /**
+     * من تذهب إليه الحملة، بنطاق المنشأة.
+     *
+     * مجموعة: uuid مجموعة أو «all» (0). معرّف مجموعة من منشأة أخرى كان يُقبل
+     * فتُرسل الحملة إلى جمهور غيرها.
+     *
+     * جهات اتصال محددة: المختارون من المنشأة نفسها، وcontact_group_id =
+     * Campaign::NO_CONTACT_GROUP لا 0 — الصفر «كل المنشأة» عند كل من يقرأ
+     * العمود بالطريقة القديمة.
+     *
+     * @return array{type: string, contact_group_id: int, contact_ids: list<int>|null}
+     */
+    private function resolveAudience(object $request, int $organizationId): array
+    {
+        if (($request->audience ?? null) === Campaign::AUDIENCE_CONTACTS) {
+            $uuids = \App\Support\CampaignContactSelection::normalize($request->contact_uuids ?? null);
+            $contactIds = is_array($uuids)
+                ? CampaignAudienceService::contactIdsForUuids($organizationId, $uuids)
+                : [];
+
+            if ($contactIds === []) {
+                throw ValidationException::withMessages([
+                    'contact_uuids' => __('The selected contacts are no longer available.'),
+                ]);
+            }
+
+            return [
+                'type' => Campaign::AUDIENCE_CONTACTS,
+                'contact_group_id' => Campaign::NO_CONTACT_GROUP,
+                'contact_ids' => $contactIds,
+            ];
+        }
+
+        if ($request->contacts === 'all') {
+            return ['type' => Campaign::AUDIENCE_GROUP, 'contact_group_id' => 0, 'contact_ids' => null];
+        }
+
+        $contactGroup = ContactGroup::where('uuid', $request->contacts)->where('organization_id', $organizationId)->whereNull('deleted_at')->first();
+
+        if (!$contactGroup) {
+            throw ValidationException::withMessages([
+                'contacts' => __('The selected contact group is no longer available.'),
+            ]);
+        }
+
+        return ['type' => Campaign::AUDIENCE_GROUP, 'contact_group_id' => (int) $contactGroup->id, 'contact_ids' => null];
+    }
+
+    /**
+     * قائمة المختارين تُكتب مع الحملة في المعاملة نفسها: المُجدول يلتقط حملة
+     * «أرسل الآن» خلال دقيقة، وحملةٌ بلا قائمتها تفشل عنده no_contacts.
+     *
+     * @param list<int>|null $contactIds
+     */
+    private function saveSelectedContacts(Campaign $campaign, ?array $contactIds): void
+    {
+        if ($contactIds === null) {
+            return;
+        }
+
+        $now = now();
+
+        foreach (array_chunk($contactIds, 1000) as $chunk) {
+            DB::table('campaign_contacts')->insert(array_map(fn (int $contactId) => [
+                'campaign_id' => $campaign->id,
+                'contact_id' => $contactId,
+                'created_at' => $now,
+            ], $chunk));
         }
     }
 
@@ -282,7 +349,8 @@ class CampaignService
      * الوسائط تُرفع مرّة واحدة هنا ويُخزَّن رابطها: المنصّة تُنزّله بنفسها
      * لكل مستلم، فلا نرفعه ألف مرّة.
      */
-    private function storeChannelCampaign(object $request, int $organizationId, string $channel, $contactGroup, $timezone)
+    /** @param array{type: string, contact_group_id: int, contact_ids: list<int>|null} $audience */
+    private function storeChannelCampaign(object $request, int $organizationId, string $channel, array $audience, $timezone)
     {
         $manager = app(\App\Services\Messaging\ChannelManager::class);
         $isEmail = $channel === \App\Services\Messaging\Channel::EMAIL;
@@ -363,21 +431,26 @@ class CampaignService
             }
         }
 
-        $campaign = new Campaign;
-        $campaign['organization_id'] = $organizationId;
-        $campaign['name'] = $request->name;
-        $campaign['channel'] = $channel;
-        $campaign['channel_account_id'] = $account->id;
-        $campaign['template_id'] = null;
-        $campaign['contact_group_id'] = $request->contacts === 'all' ? 0 : $contactGroup->id;
-        $campaign['metadata'] = json_encode([]);
-        $campaign['message_payload'] = \App\Support\JsonText::encode($payload);
-        $campaign['created_by'] = auth()->user()->id;
-        $campaign['status'] = 'scheduled';
-        $campaign['scheduled_at'] = $scheduledAt;
-        $campaign->save();
+        return DB::transaction(function () use ($request, $organizationId, $channel, $account, $audience, $payload, $scheduledAt) {
+            $campaign = new Campaign;
+            $campaign['organization_id'] = $organizationId;
+            $campaign['name'] = $request->name;
+            $campaign['channel'] = $channel;
+            $campaign['channel_account_id'] = $account->id;
+            $campaign['template_id'] = null;
+            $campaign['audience'] = $audience['type'];
+            $campaign['contact_group_id'] = $audience['contact_group_id'];
+            $campaign['metadata'] = json_encode([]);
+            $campaign['message_payload'] = \App\Support\JsonText::encode($payload);
+            $campaign['created_by'] = auth()->user()->id;
+            $campaign['status'] = 'scheduled';
+            $campaign['scheduled_at'] = $scheduledAt;
+            $campaign->save();
 
-        return $campaign;
+            $this->saveSelectedContacts($campaign, $audience['contact_ids']);
+
+            return $campaign;
+        });
     }
 
     /**

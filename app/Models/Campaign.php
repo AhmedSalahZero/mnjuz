@@ -7,7 +7,9 @@ use App\Http\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class Campaign extends Model {
     use HasFactory;
@@ -16,10 +18,42 @@ class Campaign extends Model {
     protected $guarded = [];
     public $timestamps = false;
 
+    /** جمهور المجموعة: contact_group_id، و0 = كل جهات الاتصال (القيمة القديمة). */
+    public const AUDIENCE_GROUP = 'group';
+
+    /** جمهور «جهات اتصال محددة»: قائمة campaign_contacts. */
+    public const AUDIENCE_CONTACTS = 'contacts';
+
+    /** @var list<string> */
+    public const AUDIENCES = [self::AUDIENCE_GROUP, self::AUDIENCE_CONTACTS];
+
+    /**
+     * contact_group_id لحملة «جهات اتصال محددة».
+     *
+     * لا 0 ولا NULL: كلاهما «كل المنشأة» عند من يقرأ العمود بالطريقة القديمة
+     * (CampaignAudienceService بلا قائمة، SendCampaignJob، عامل طابور لم يُعَد
+     * تشغيله بعد النشر). -1 لا يطابق مجموعة، فالقارئ القديم لا يجد أحداً.
+     */
+    public const NO_CONTACT_GROUP = -1;
+
     /** كما في Contact و Chat: القيمة الافتراضية تظهر على الكائن فوراً. */
     protected $attributes = [
         'channel' => \App\Services\Messaging\Channel::DEFAULT,
     ];
+
+    /**
+     * وقت الإنشاء يُكتب هنا بتوقيت UTC كبقيّة ما يكتبه PHP ($timestamps معطّل).
+     * كان يُترك لافتراضي القاعدة فيُكتب بتوقيت خادمها، وحدّ الحملات الشهري
+     * يقارنه ببداية الشهر من تاريخ الدفع.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (Campaign $campaign) {
+            if (!array_key_exists('created_at', $campaign->getAttributes())) {
+                $campaign->setAttribute('created_at', now()->format('Y-m-d H:i:s'));
+            }
+        });
+    }
 
     /**
      * حملة قالب (واتساب) أم حملة رسالة حرّة (بقيّة القنوات)؟
@@ -102,6 +136,45 @@ class Campaign extends Model {
 
     public function campaignLogs(): HasMany {
         return $this->hasMany(CampaignLog::class, 'campaign_id', 'id');
+    }
+
+    /** من اختارهم التاجر في حملة «جهات اتصال محددة». */
+    public function selectedContacts(): BelongsToMany {
+        return $this->belongsToMany(Contact::class, 'campaign_contacts', 'campaign_id', 'contact_id');
+    }
+
+    public function targetsSelectedContacts(): bool
+    {
+        return $this->audience === self::AUDIENCE_CONTACTS;
+    }
+
+    /**
+     * قائمة الجمهور كما يسألها CampaignAudienceService: null لحملة المجموعة،
+     * ومعرّفات المختارين لحملة المحددة — والقائمة الفارغة تعني لا أحد.
+     *
+     * @return list<int>|null
+     */
+    public function recipientContactIds(): ?array
+    {
+        if (!$this->targetsSelectedContacts()) {
+            return null;
+        }
+
+        return DB::table('campaign_contacts')
+            ->where('campaign_id', $this->id)
+            ->pluck('contact_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /** عدد المختارين؛ صفر لحملة المجموعة. */
+    public function selectedContactsCount(): int
+    {
+        if (!$this->targetsSelectedContacts()) {
+            return 0;
+        }
+
+        return DB::table('campaign_contacts')->where('campaign_id', $this->id)->count();
     }
 
     public function contactsCount(){

@@ -7,21 +7,28 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\MobileStoreCampaign;
 use App\Models\Campaign;
 use App\Models\CampaignLog;
+use App\Models\Contact;
 use App\Models\ContactGroup;
-use App\Models\Organization;
-use App\Models\Setting;
 use App\Models\Template;
+use App\Services\LocationRequest\TemplateLocationButton;
 use App\Services\ActivityLogger;
 use App\Services\CampaignAudienceService;
 use App\Services\CampaignMediaHistoryService;
+use App\Services\CampaignRecipientSearch;
 use App\Services\CampaignResendService;
 use App\Services\CampaignService;
 use App\Services\Carousel\CarouselDefinition;
+use App\Services\Messaging\CampaignChannels;
+use App\Services\Messaging\Channel;
 use App\Services\SubscriptionService;
+use App\Services\TemplateDynamicFields;
+use App\Support\OrganizationTimezone;
 use App\Support\WhatsappErrorExplainer;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -38,21 +45,6 @@ use Illuminate\Validation\ValidationException;
 class MobileCampaignController extends Controller
 {
     use MobileApi;
-
-    /**
-     * القيم الديناميكية التي تُملأ من بيانات جهة الاتصال (TemplateTrait::getParameters)،
-     * ومفتاح ترجمة كلٍّ منها (المفاتيح نفسها في نموذج الحملة على الويب).
-     *
-     * المفتاح هو ما يُحفظ في الحملة ويُرسل في value، فلا يتغيّر: الحملات
-     * المحفوظة والنسخ القديمة من التطبيق تعتمد عليه.
-     */
-    private const DYNAMIC_FIELDS = [
-        'first name' => 'Contact first name',
-        'last name' => 'Contact last name',
-        'name' => 'Contact full name',
-        'phone' => 'Contact phone',
-        'email' => 'Contact email',
-    ];
 
     private const MEDIA_FORMATS = ['IMAGE', 'VIDEO', 'DOCUMENT'];
 
@@ -96,6 +88,16 @@ class MobileCampaignController extends Controller
     {
         $organizationId = $this->organizationId($request);
 
+        // ?channel= يغيّر أعداد الجمهور إلى قناة الحملة (تيليجرام: جهاته،
+        // البريد: العناوين الفريدة). بلا قيمة = واتساب كما كان.
+        $validator = Validator::make($request->query(), CampaignRecipientSearch::rules());
+
+        if ($validator->fails()) {
+            return $this->fail(400, __('The provided data is invalid.'), $validator->errors()->toArray());
+        }
+
+        $channel = CampaignRecipientSearch::channelFrom($request->query('channel'));
+
         $templates = Template::where('organization_id', $organizationId)
             ->whereNull('deleted_at')
             ->where('status', 'APPROVED')
@@ -117,29 +119,41 @@ class MobileCampaignController extends Controller
             ->map(fn (ContactGroup $group) => [
                 'uuid' => $group->uuid,
                 'name' => $group->name,
-                // من سيصلهم فعلاً: بلا المحذوفين ومن أوقفوا التسويق.
-                'contacts_count' => CampaignAudienceService::count($organizationId, $group->id),
+                // من سيصلهم فعلاً على القناة: بلا المحذوفين ومن أوقفوا التسويق.
+                'contacts_count' => CampaignAudienceService::count($organizationId, $group->id, $channel),
             ])
             ->values();
 
         $limit = SubscriptionService::featureLimit($organizationId, 'campaign_limit');
-        // العدّ كما في isSubscriptionFeatureLimitReached: المحذوفة تُحسب.
-        $used = Campaign::where('organization_id', $organizationId)->count();
+        // الاشتراك يُقرأ مرّة لعدّ الشهر وموعد تصفيره.
+        $subscription = SubscriptionService::subscriptionWithPlan($organizationId);
+        // حملات شهر الاشتراك الحالي كما يعدّها CampaignLimit: المحذوفة تُحسب.
+        $used = \App\Services\Subscription\PlanUsage::used($organizationId, 'campaign_limit', $subscription);
         $timezone = $this->timezone($organizationId);
+        $resetsAt = \App\Services\Subscription\PlanUsage::resetsAt($organizationId, $subscription);
 
         return $this->ok([
             'templates' => $templates,
             'contact_groups' => $groups,
-            'all_contacts_count' => CampaignAudienceService::count($organizationId, 0),
+            'all_contacts_count' => CampaignAudienceService::count($organizationId, 0, $channel),
+            // إضافة: القناة التي عُدّت لها الأعداد أعلاه.
+            'audience_channel' => $channel,
+            // إضافة: منتقي القناة كما في الويب (واتساب، تيليجرام، البريد، SMS قريباً).
+            'campaign_channels' => $this->campaignChannels($request, $organizationId),
+            // إضافة: أقصى عدد في «جهات اتصال محددة».
+            'max_selected_contacts' => \App\Http\Requests\StoreCampaign::maxSelectedContacts(),
             // dynamic_values: قائمة النصوص القديمة، باقية للنسخ القديمة من التطبيق.
-            'dynamic_values' => array_keys(self::DYNAMIC_FIELDS),
-            'dynamic_fields' => $this->dynamicFields(),
+            'dynamic_values' => array_keys(TemplateDynamicFields::BUILT_IN),
+            'dynamic_fields' => TemplateDynamicFields::options($organizationId),
             'timezone' => $timezone,
             'now' => Carbon::now($timezone)->format('Y-m-d H:i'),
             'limits' => [
                 'campaign_limit' => $limit,
                 'used' => $used,
                 'remaining' => $limit === null ? null : max(0, $limit - $used),
+                // إضافة: الحدّ شهري من تاريخ الدفع، ويتصفّر في resets_at.
+                'period' => 'monthly',
+                'resets_at' => $resetsAt?->toIso8601String(),
             ],
             'subscription_active' => SubscriptionService::isSubscriptionActive((string) $organizationId),
         ]);
@@ -172,6 +186,8 @@ class MobileCampaignController extends Controller
         $body = $template->component('BODY');
         $footer = $template->component('FOOTER');
         $buttons = $template->component('BUTTONS')['buttons'] ?? [];
+        $locationConfig = TemplateLocationButton::decode($template->location_request);
+        $locationIndex = $locationConfig ? TemplateLocationButton::buttonIndex($template->getRawOriginal('metadata'), $locationConfig['text']) : null;
 
         $format = $header['format'] ?? null;
 
@@ -197,18 +213,21 @@ class MobileCampaignController extends Controller
                     ),
                 ],
                 'footer' => ['text' => $footer['text'] ?? null],
-                'buttons' => array_map(fn (array $button) => [
+                'buttons' => array_map(fn (array $button, int $index) => [
                     'type' => $button['type'] ?? null,
                     'text' => $button['text'] ?? null,
                     'value' => $button[strtolower((string) ($button['type'] ?? ''))] ?? null,
                     'parameters' => ($button['type'] ?? null) === 'QUICK_REPLY'
                         ? [['type' => 'static', 'value' => null]]
                         : array_map(fn ($value) => ['type' => 'static', 'value' => $value], (array) ($button['example'] ?? [])),
-                ], $buttons),
+                    // زرّ «طلب الموقع»: الخادم يضع الـ payload عند الإرسال، فلا
+                    // يطلبه التطبيق. والهيكل أعلاه باقٍ كما هو للنسخ القديمة.
+                    'location_request' => $index === $locationIndex,
+                ], array_values($buttons), array_keys(array_values($buttons))),
             ],
             // dynamic_values: قائمة النصوص القديمة، باقية للنسخ القديمة من التطبيق.
-            'dynamic_values' => array_keys(self::DYNAMIC_FIELDS),
-            'dynamic_fields' => $this->dynamicFields(),
+            'dynamic_values' => array_keys(TemplateDynamicFields::BUILT_IN),
+            'dynamic_fields' => TemplateDynamicFields::options($this->organizationId($request)),
         ]);
     }
 
@@ -224,6 +243,8 @@ class MobileCampaignController extends Controller
         $resendService = app(CampaignResendService::class);
         $data = $this->present($campaign, $this->timezone($organizationId));
         $data['metadata'] = $this->presentMetadata($campaign);
+        // إضافة: رسالة حملة القناة (تيليجرام، البريد) — null لحملة واتساب.
+        $data['message'] = $this->presentMessage($campaign);
         $data['resendable_count'] = $resendService->canResend($campaign)
             ? $resendService->resendableLogIds($campaign->id)->count()
             : 0;
@@ -242,27 +263,35 @@ class MobileCampaignController extends Controller
 
         $query = CampaignLog::with(['contact' => fn ($q) => $q->withTrashed(), 'chat.logs'])
             ->where('campaign_id', $campaign->id);
+        $isEmail = $campaign->channel === Channel::EMAIL;
+        $organizationId = $this->organizationId($request);
+        // يُسأل مرّة للطلب: الإعداد نفسه الذي يُخفي الأرقام عن الموظّف.
+        $hideEmails = Contact::mobileMasksPhonesFor($organizationId);
+        // حملة البريد: المستلم عنوانه (كالويب)، إلا لمن يُخفى عنه: البحث
+        // حرفاً حرفاً كان يكشف العنوان المخفيّ.
+        $searchEmail = $isEmail && !$hideEmails;
 
         if ($request->filled('search')) {
             $term = '%' . $request->input('search') . '%';
-            $query->whereHas('contact', function ($q) use ($term) {
-                $q->withTrashed()->where(function ($inner) use ($term) {
+            $query->whereHas('contact', function ($q) use ($term, $searchEmail) {
+                $q->withTrashed()->where(function ($inner) use ($term, $searchEmail) {
                     $inner->where('first_name', 'like', $term)
                         ->orWhere('last_name', 'like', $term)
-                        ->orWhere('phone', 'like', $term);
+                        ->orWhere('phone', 'like', $term)
+                        ->when($searchEmail, fn ($email) => $email->orWhere('email', 'like', $term));
                 });
             });
         }
 
         $status = $request->input('status');
         if (in_array($status, self::LOG_STATUSES, true)) {
-            $this->filterLogStatus($query, $status);
+            $this->filterLogStatus($query, $status, $isEmail);
         }
 
         $rows = $query->orderBy('id')->paginate($this->perPage($request, 25));
-        $timezone = $this->timezone($this->organizationId($request));
+        $timezone = $this->timezone($organizationId);
 
-        $rows->getCollection()->transform(fn (CampaignLog $log) => $this->presentLog($log, $timezone));
+        $rows->getCollection()->transform(fn (CampaignLog $log) => $this->presentLog($log, $timezone, $hideEmails));
 
         return $this->paginated($rows);
     }
@@ -275,9 +304,13 @@ class MobileCampaignController extends Controller
             return $this->fail(403, __('Your subscription is not active. Renew it to continue.'));
         }
 
-        $selectedTemplate = Template::where('uuid', (string) $request->input('template'))
-            ->where('organization_id', $organizationId)
-            ->first(['id', 'metadata']);
+        // قوالب واتساب وحدها: حملة تيليجرام أو بريد لا تقرأ template أصلاً،
+        // فقيمة عالقة من شاشة سابقة لا ترفضها.
+        $selectedTemplate = $request->campaignChannel() === Channel::WHATSAPP
+            ? Template::where('uuid', (string) $request->input('template'))
+                ->where('organization_id', $organizationId)
+                ->first(['id', 'metadata'])
+            : null;
 
         if ($selectedTemplate && CarouselDefinition::isCarousel($selectedTemplate->getRawOriginal('metadata'))) {
             return $this->fail(422, __('Carousel templates can only be sent from the web dashboard for now.'));
@@ -322,6 +355,16 @@ class MobileCampaignController extends Controller
             return $this->fail(422, __('This campaign cannot be resent.'));
         }
 
+        // إعادةٌ أكبر من المتبقّي من رسائل الشهر تُرفض كالإنشاء.
+        $refusal = \App\Services\Subscription\CampaignMessageLimit::resendRefusal(
+            $campaign,
+            $resendService->resendableLogIds($campaign->id)->count()
+        );
+
+        if ($refusal !== null) {
+            return $this->fail(422, $refusal);
+        }
+
         $count = $resendService->resend($campaign);
 
         if ($count === 0) {
@@ -360,6 +403,46 @@ class MobileCampaignController extends Controller
         return $this->ok(null, __('Data deleted successfully!'));
     }
 
+    /** قائمة «جهات اتصال محددة» — كالويب، بغلاف التطبيق. */
+    public function recipients(Request $request, CampaignRecipientSearch $search): JsonResponse
+    {
+        $validator = Validator::make($request->query(), CampaignRecipientSearch::rules());
+
+        if ($validator->fails()) {
+            return $this->fail(400, __('The provided data is invalid.'), $validator->errors()->toArray());
+        }
+
+        $organizationId = $this->organizationId($request);
+
+        return $this->paginated($search->page(
+            $organizationId,
+            CampaignRecipientSearch::channelFrom($request->query('channel')),
+            $request->query('search'),
+            Contact::mobileMasksPhonesFor($organizationId),
+            max(1, (int) $request->query('page', 1)),
+            $this->perPage($request, CampaignRecipientSearch::PER_PAGE)
+        ));
+    }
+
+    /** «تحديد كل النتائج» — كالويب، بغلاف التطبيق. */
+    public function recipientIds(Request $request, CampaignRecipientSearch $search): JsonResponse
+    {
+        $validator = Validator::make($request->query(), CampaignRecipientSearch::rules());
+
+        if ($validator->fails()) {
+            return $this->fail(400, __('The provided data is invalid.'), $validator->errors()->toArray());
+        }
+
+        $organizationId = $this->organizationId($request);
+
+        return $this->ok($search->selectable(
+            $organizationId,
+            CampaignRecipientSearch::channelFrom($request->query('channel')),
+            $request->query('search'),
+            Contact::mobileMasksPhonesFor($organizationId)
+        ));
+    }
+
     public function mediaHistory(Request $request): JsonResponse
     {
         $type = strtoupper((string) $request->input('type'));
@@ -391,6 +474,28 @@ class MobileCampaignController extends Controller
             ->first();
     }
 
+    /**
+     * all | group | contacts (إضافة: حملة «جهات اتصال محددة» من الويب أو
+     * التطبيق — contacts_count عدد المختارين).
+     *
+     * @return array<string, mixed>
+     */
+    private function presentAudience(Campaign $campaign, int $groupId): array
+    {
+        if ($campaign->targetsSelectedContacts()) {
+            return ['type' => Campaign::AUDIENCE_CONTACTS, 'group' => null, 'contacts_count' => $campaign->selectedContactsCount()];
+        }
+
+        if ($groupId === 0) {
+            return ['type' => 'all', 'group' => null];
+        }
+
+        return ['type' => 'group', 'group' => $campaign->contactGroup ? [
+            'uuid' => $campaign->contactGroup->uuid,
+            'name' => $campaign->contactGroup->name,
+        ] : null];
+    }
+
     /** @return array<string, mixed> */
     private function present(Campaign $campaign, string $timezone): array
     {
@@ -402,21 +507,16 @@ class MobileCampaignController extends Controller
             'uuid' => $campaign->uuid,
             'name' => $campaign->name,
             'status' => $campaign->status,
-            // إضافة: حملات تيليجرام والبريد المنشأة من الويب تظهر هنا بلا قالب
-            // واتساب (template = null)، والقناة تُميّزها للتطبيق.
-            'channel' => $campaign->channel ?? \App\Services\Messaging\Channel::DEFAULT,
+            // إضافة: حملات تيليجرام والبريد بلا قالب واتساب (template = null)،
+            // والقناة تُميّزها للتطبيق، ورسالتها في التفاصيل (message).
+            'channel' => $campaign->channel ?? Channel::DEFAULT,
             'failure_reason' => $metadata['failure_reason'] ?? null,
             'template' => $campaign->template ? [
                 'uuid' => $campaign->template->uuid,
                 'name' => $campaign->template->name,
                 'language' => $campaign->template->language,
             ] : null,
-            'audience' => $groupId === 0
-                ? ['type' => 'all', 'group' => null]
-                : ['type' => 'group', 'group' => $campaign->contactGroup ? [
-                    'uuid' => $campaign->contactGroup->uuid,
-                    'name' => $campaign->contactGroup->name,
-                ] : null],
+            'audience' => $this->presentAudience($campaign, $groupId),
             'stats' => [
                 'total' => (int) ($counts->total_message_count ?? 0),
                 'sent' => (int) ($counts->total_sent_count ?? 0),
@@ -444,8 +544,64 @@ class MobileCampaignController extends Controller
         ];
     }
 
+    /**
+     * رسالة حملة القناة كما حُفظت (message_payload): نصّها، وموضوع البريد،
+     * ومرفقها، والقالب المحفوظ الذي أُخذت منه. التصميم نفسه لا يُرسل — يكفي
+     * التطبيق أنه موجود (has_design)، والنصّ نسخته المقروءة.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function presentMessage(Campaign $campaign): ?array
+    {
+        if ($campaign->isTemplateCampaign()) {
+            return null;
+        }
+
+        $payload = $campaign->messagePayload();
+        $media = is_array($payload['media'] ?? null) && !empty($payload['media']['url'])
+            ? Arr::except($payload['media'], ['location'])
+            : null;
+        $template = $campaign->payloadValue('template');
+        $design = $campaign->payloadValue('design');
+
+        return [
+            'text' => (string) ($payload['text'] ?? ''),
+            'subject' => $campaign->payloadValue('subject'),
+            'media' => $media,
+            'template' => is_array($template) ? ['uuid' => $template['uuid'] ?? null, 'name' => $template['name'] ?? null] : null,
+            'has_design' => is_array($design) && !empty($design['blocks']),
+        ];
+    }
+
+    /**
+     * منتقي قناة الحملة كما في الويب (CampaignChannels::options)، بشكل التطبيق:
+     * رابط الربط كامل (يفتحه المتصفّح) ولا رابط للموظّف، وحدود المرفقات كائن
+     * دائماً (البريد بلا مرفقات: {} لا []).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function campaignChannels(Request $request, int $organizationId): array
+    {
+        return array_map(function (array $option) {
+            $rules = $option['rules'];
+
+            if (array_key_exists('media_limits', $rules)) {
+                $rules['media_limits'] = (object) $rules['media_limits'];
+            }
+
+            return [
+                'channel' => $option['value'],
+                'label' => $option['label'],
+                'connected' => $option['connected'],
+                'coming_soon' => $option['coming_soon'],
+                'connect_url' => $option['connect_url'] !== null ? url($option['connect_url']) : null,
+                'rules' => $rules,
+            ];
+        }, CampaignChannels::options($organizationId, $this->isPrivileged($request)));
+    }
+
     /** @return array<string, mixed> */
-    private function presentLog(CampaignLog $log, string $timezone): array
+    private function presentLog(CampaignLog $log, string $timezone, bool $hideEmails = false): array
     {
         $chat = $log->chat;
         $succeeded = $log->status === 'success';
@@ -461,6 +617,12 @@ class MobileCampaignController extends Controller
             $error = $succeeded
                 ? $this->chatFailure($chat)
                 : (WhatsappErrorExplainer::explain($log->getRawOriginal('metadata')) ?? $this->chatFailure($chat));
+
+            // خادم البريد قد يذكر العنوان المرفوض في ردّه (Postfix: «550 5.1.1
+            // <reem@…>: User unknown»)، فيُخفى منه كما يُخفى contact.email.
+            if ($error !== null && $hideEmails) {
+                $error = $this->withoutEmails($error);
+            }
         }
 
         $contact = $log->contact;
@@ -471,6 +633,8 @@ class MobileCampaignController extends Controller
                 'uuid' => $contact->uuid,
                 'name' => trim(($contact->getRawOriginal('first_name') ?? '') . ' ' . ($contact->getRawOriginal('last_name') ?? '')) ?: null,
                 'phone' => $contact->getRawOriginal('phone'),
+                // إضافة: مستلم حملة البريد عنوانه. مخفيٌّ عن الموظّف حين تُخفى الأرقام.
+                'email' => $hideEmails ? null : ($contact->getRawOriginal('email') ?: null),
             ] : null,
             'status' => $status,
             'retry_count' => (int) $log->retry_count,
@@ -480,6 +644,23 @@ class MobileCampaignController extends Controller
                 $timezone
             ),
         ];
+    }
+
+    /**
+     * @param array{code: mixed, reason: string, raw: string} $error
+     * @return array{code: mixed, reason: string, raw: string}
+     */
+    private function withoutEmails(array $error): array
+    {
+        // ما يقبله FILTER_VALIDATE_EMAIL عند الإرسال: محارف atext في الاسم
+        // (ومنها ')، ونطاقٌ بأحرف وأرقام وشرطات (punycode) أو عنوان IP بين [].
+        $address = "/[\\p{L}\\p{N}!#$%&'*+\\/=?^_`{|}~.\\-]+@(?:\\[[^\\]\\s]+\\]|[\\p{L}\\p{N}.\\-]+)/u";
+
+        foreach (['reason', 'raw'] as $field) {
+            $error[$field] = (string) preg_replace($address, '•••', (string) $error[$field]);
+        }
+
+        return $error;
     }
 
     /** سبب فشل التسليم: آخر بلاغ «failed» في سجلّ حالة المحادثة. */
@@ -499,8 +680,16 @@ class MobileCampaignController extends Controller
         return null;
     }
 
-    private function filterLogStatus($query, string $status): void
+    private function filterLogStatus($query, string $status, bool $isEmail = false): void
     {
+        // البريد بلا محادثة ولا webhook: «مُرسلة» = نجح الإرسال إلى SMTP، كما
+        // يعدّها Campaign::getCounts. وتسليمه وقراءته لا يُعرفان.
+        if ($isEmail && in_array($status, ['sent', 'delivered', 'read'], true)) {
+            $status === 'sent' ? $query->where('status', 'success') : $query->whereRaw('0 = 1');
+
+            return;
+        }
+
         match ($status) {
             'pending' => $query->whereIn('status', ['pending', 'ongoing']),
             'failed' => $query->where(function ($q) {
@@ -538,45 +727,14 @@ class MobileCampaignController extends Controller
         ]];
     }
 
-    /**
-     * القيم الديناميكية للعرض: يعرض التطبيق label بلغة Accept-Language،
-     * ويرسل id كما هو في value.
-     *
-     * @return list<array{id: string, label: string}>
-     */
-    private function dynamicFields(): array
-    {
-        $fields = [];
-
-        foreach (self::DYNAMIC_FIELDS as $id => $labelKey) {
-            $fields[] = ['id' => $id, 'label' => __($labelKey)];
-        }
-
-        return $fields;
-    }
-
     private function timezone(int $organizationId): string
     {
-        $metadata = json_decode((string) Organization::whereKey($organizationId)->value('metadata'), true);
-        $timezone = is_array($metadata) ? ($metadata['timezone'] ?? null) : null;
-        $timezone = $timezone ?: Setting::where('key', 'timezone')->value('value') ?: 'UTC';
-
-        try {
-            new \DateTimeZone($timezone);
-
-            return $timezone;
-        } catch (\Throwable) {
-            return 'UTC';
-        }
+        return OrganizationTimezone::for($organizationId);
     }
 
     /** تاريخ القاعدة (UTC) بتوقيت المنشأة بصيغة ISO 8601. */
     private function local(?string $utc, string $timezone): ?string
     {
-        if (!$utc) {
-            return null;
-        }
-
-        return Carbon::parse($utc, 'UTC')->setTimezone($timezone)->toIso8601String();
+        return OrganizationTimezone::iso($utc, $timezone);
     }
 }

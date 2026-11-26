@@ -137,6 +137,10 @@ class AIResponseService
         return Chat::where('contact_id', $contactId)
             ->where('created_at', '>', $lastTicket->created_at)
             ->where('type', 'outbound')
+            // «كل الموظفين مشغولون» ليست رداً: تُرسل على طابور high قبل الردّ
+            // الآلي، فكانت تُبقي المساعد مطفأً لمن يحتاجه أكثر.
+            ->where(fn ($query) => $query->whereNull('metadata')
+                ->orWhere('metadata', 'not like', '%"' . \App\Services\Chat\AgentsBusyNotice::METADATA_MARKER . '":true%'))
             ->count() === 0;
     }
 
@@ -243,7 +247,7 @@ EOT;
 
     private function getConversationHistory(int $organizationId, int $contactId): array
     {
-        $messages = Chat::where('contact_id', $contactId)
+        $messages = $this->exceptBusyNotices(Chat::where('contact_id', $contactId))
             ->orderBy('created_at', 'desc')
             ->take(self::CONVERSATION_HISTORY_LIMIT)
             ->get();
@@ -741,9 +745,20 @@ EOT;
         ];
     }
 
+    /**
+     * رسالة «كل الموظفين مشغولون» تُحفظ قبل المساعد (طابور high قبل
+     * autoreplies)، فكانت «آخر رسالة»: يبحث بنصّها، ويُطفئه ما فيها من كلمات
+     * إيقاف، وينتهي السياق بها. ليست من كلام المحادثة فلا يراها.
+     */
+    private function exceptBusyNotices(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->where(fn ($query) => $query->where('type', 'inbound')
+            ->orWhere('metadata', 'not like', '%"' . \App\Services\Chat\AgentsBusyNotice::METADATA_MARKER . '":true%'));
+    }
+
     protected function extractLastMessage(int $organizationId, int $contactId): array
     {
-        $chat = Chat::where('contact_id', $contactId)->latest()->first(); 
+        $chat = $this->exceptBusyNotices(Chat::where('contact_id', $contactId))->latest()->first();
 
         if (!$chat) {
             return ['type' => 'text', 'message' => null];
@@ -760,9 +775,14 @@ EOT;
                 ];
 
             case 'button':
+                // payload زرّ «طلب الموقع» رمزٌ داخلي: المساعد يقرأ ما رآه العميل.
+                $payload = $metadata['button']['payload'] ?? null;
+
                 return [
                     'type' => 'text',
-                    'message' => $metadata['button']['payload'] ?? null
+                    'message' => \App\Services\LocationRequest\TemplateLocationButton::isReservedPayload($payload)
+                        ? ($metadata['button']['text'] ?? null)
+                        : $payload
                 ];
 
             case 'audio':

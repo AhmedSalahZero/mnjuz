@@ -649,6 +649,107 @@ class AiAssistantCycleTest extends CycleTestCase
         $this->assertFalse($this->callPrivate('sendAudioResponse', $sender, $contact, 'نصّ الردّ'));
     }
 
+    /**
+     * «كل الموظفين مشغولون» ليست رداً. المساعد يفعّل نفسه لعميلٍ لم يُجبه أحد
+     * منذ فُتحت محادثته؛ والرسالة تُرسل على طابور high قبل autoreplies، فتُحفظ
+     * قبله بثانية أو أكثر في الإنتاج. كانت تُعدّ رداً فيبقى المساعد مطفأً.
+     */
+    public function test_the_busy_notice_does_not_keep_the_assistant_from_answering(): void
+    {
+        $notice = 'كل موظفينا مشغولون الآن، سنتواصل معك قريباً';
+        $this->busyNoticeBeforeTheAssistant($notice, ['enable_automatic_responses' => true]);
+
+        $this->customerWrites('السلام عليكم');
+
+        $this->assertSame([$notice, self::REPLY], $this->sentBodies(), 'the assistant must still answer');
+    }
+
+    /**
+     * والمساعد يجيب العميلَ لا رسالتنا: «آخر رسالة» كانت رسالة «مشغولون»
+     * (حُفظت قبله)، فيبحث في الوثائق بنصّها وينتهي السياق بدور assistant.
+     */
+    public function test_the_assistant_answers_the_customer_not_the_busy_notice(): void
+    {
+        $this->busyNoticeBeforeTheAssistant('كل موظفينا مشغولون الآن، سنتواصل معك قريباً', ['enable_automatic_responses' => true]);
+        self::$documentQueries = [];
+        $this->app->bind(AIResponseService::class, fn () => new class extends AIResponseService {
+            protected function findClosestDocumentByQuery(int $organizationId, ?string $query): array
+            {
+                AiAssistantCycleTest::$documentQueries[] = $query;
+
+                return ['success' => false];
+            }
+        });
+
+        $this->customerWrites('عندي مشكلة في الطلب');
+
+        $this->assertSame(['عندي مشكلة في الطلب'], self::$documentQueries, 'the documents are searched with the customer message');
+        $messages = $this->openAiRequests()[0]->data()['messages'];
+        $this->assertSame(['role' => 'user', 'content' => 'عندي مشكلة في الطلب'], end($messages), 'the conversation ends with the customer');
+        $this->assertNotContains('كل موظفينا مشغولون الآن، سنتواصل معك قريباً', array_column($messages, 'content'));
+    }
+
+    /** كلمة إيقافٍ في نصّ التاجر لا تُطفئ المساعد: قالها التاجر لا العميل. */
+    public function test_a_stop_keyword_inside_the_busy_notice_does_not_switch_the_assistant_off(): void
+    {
+        $this->enableAiModule(['stop_keywords' => 'خدمة العملاء']);
+        $contact = $this->contact(['ai_assistance_enabled' => 1]);
+        $notice = 'فريق خدمة العملاء مشغول الآن، سنتواصل معك قريباً';
+        $this->busyNoticeBeforeTheAssistant($notice);
+
+        $this->customerWrites('السلام عليكم');
+
+        $this->assertSame(1, (int) $contact->fresh()->ai_assistance_enabled);
+        $this->assertSame([$notice, self::REPLY], $this->sentBodies());
+    }
+
+    /** @var array<int, ?string> ما بحث به المساعد في وثائق المنشأة. */
+    public static array $documentQueries = [];
+
+    /**
+     * رسالة «مشغولون» مفعّلة. واتساب يقبل الرسالتين، ورسالة «مشغولون» تُحفظ
+     * قبل المساعد بثانيتين كما في الإنتاج (طابور high قبل autoreplies).
+     *
+     * @param array<string, mixed> $ai
+     */
+    private function busyNoticeBeforeTheAssistant(string $notice, array $ai = []): void
+    {
+        $metadata = json_decode($this->organization->fresh()->metadata, true);
+        $metadata['ai'] = array_merge($metadata['ai'], $ai);
+        $metadata['tickets'] = [
+            'active' => true,
+            'assignment_mode' => 'manual',
+            'busy_notice' => ['active' => true, 'message' => $notice, 'max_open' => 1],
+        ];
+        $this->organization->update(['metadata' => json_encode($metadata)]);
+        Cache::forget("org_settings_{$this->organization->id}");
+
+        $this->graphRequests = [];
+        $mock = new MockHandler([
+            new Response(200, [], json_encode(['messages' => [['id' => 'wamid.BUSY-1']]])),
+            new Response(200, [], json_encode(['messages' => [['id' => 'wamid.AI-REPLY-1']]])),
+        ]);
+        $stack = HandlerStack::create($mock);
+        $stack->push(Middleware::history($this->graphRequests));
+        // الوقت ثابت حتى ترسل رسالة «مشغولون»: بلا ذلك تمرّ حدود الثانية أحياناً
+        // وحدها فيتقلّب الاختبار. والنصّ يصل JSON بـ \u فيُقرأ بعد فكّه.
+        $this->freezeSecond();
+        $stack->push(Middleware::mapRequest(function ($request) use ($notice) {
+            if ((json_decode((string) $request->getBody(), true)['text']['body'] ?? null) === $notice) {
+                $this->travel(2)->seconds();
+            }
+
+            return $request;
+        }));
+        $this->app->bind(Client::class, fn () => new Client(['handler' => $stack]));
+    }
+
+    /** @return array<int, ?string> نصوص ما أُرسل إلى واتساب بالترتيب. */
+    private function sentBodies(): array
+    {
+        return array_map(fn (int $i) => $this->graphBody($i)['text']['body'] ?? null, array_keys($this->graphRequests));
+    }
+
     /** @var array<int, MessageLogged> ما سُجّل بعد captureLogs(). */
     private array $logged = [];
 

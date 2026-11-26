@@ -62,7 +62,11 @@ class ChannelCapabilities
         /** أنواع MIME المسموحة للصور، فارغة تعني الكل. */
         public readonly array $imageMimeTypes = [],
 
-        /** حملات جماعية مدعومة على هذه القناة. */
+        /**
+         * تُنشأ عليها حملة جديدة الآن — كما يقبلها CampaignChannels::creatable
+         * (التطبيق يُظهر بها منتقي القناة). الحملات القائمة تكمل إرسالها مهما
+         * كانت: لا مُرسِل ولا تحقّق يقرأ هذه العلامة.
+         */
         public readonly bool $campaigns = true,
     ) {
     }

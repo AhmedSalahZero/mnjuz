@@ -63,6 +63,7 @@
 					<CampaignForm v-if="displayTemplate && contact" class="bg-white h-full" :contact="contact.uuid"
 						:templates="templates" :contactGroups="[]" :settings="props.settings" :displayCancelBtn="false"
 						:displayTitle="true" :isCampaignFlow="false" :scheduleTemplate="false"
+						:contactFieldOptions="props.contactFieldOptions || []"
 						:sendText="'Send Message'" @viewTemplate="displayTemplate = false" />
 				</div>
 			</div>
@@ -108,6 +109,8 @@ const props = defineProps({
 	filters: Object,
 	templates: Array,
 	fields: Array,
+	// حقول جهة الاتصال المخصّصة لقائمة «ديناميكي» في إرسال القالب.
+	contactFieldOptions: { type: Array, default: () => [] },
 	locationSettings: Object,
 	simpleForm: Boolean,
 	// صندوق الكتابة الكبير دائماً (إعدادات التذاكر)؛ الافتراضي false = كما كان.

@@ -487,6 +487,18 @@
               </button>
             </div>
             <div
+              v-if="form.category !== 'AUTHENTICATION'"
+              class="grid grid-cols-2 mt-3 mb-2">
+              <button
+                type="button"
+                @click="addButton('location')"
+                :disabled="!canAddLocation"
+                :class="canAddLocation ? 'hover:bg-slate-200 hover:shadow-sm' : 'opacity-50 cursor-not-allowed'"
+                class="flex items-center justify-center text-slate-700 text-sm bg-slate-100 rounded-lg p-2 px-4 mr-2">
+                <span>📍 {{ $t('Request location (1)') }}</span>
+              </button>
+            </div>
+            <div
               v-if="form?.buttons?.length > 0"
               class="mt-3 mb-8">
               <div
@@ -494,7 +506,7 @@
                 :key="index"
                 class="bg-[#f9f9fa] p-3 rounded-lg mb-3">
                 <div class="flex items-center justify-between pb-1">
-                  <span class="text-sm">{{ formatText(button.type) }}</span>
+                  <span class="text-sm">{{ isLocationButton(button) ? '📍 ' + $t('Request location') : formatText(button.type) }}</span>
                   <button
                     @click="removeButton(index)"
                     class="bg-slate-200 hover:shadow rounded-full p-1">
@@ -511,7 +523,17 @@
                     </svg>
                   </button>
                 </div>
-                <div class="flex space-x-1 border-t pt-2">
+                <div
+                  v-if="isLocationButton(button)"
+                  class="border-t pt-2">
+                  <LocationButtonFields
+                    v-model:label="button.text"
+                    v-model:body="button.location_body"
+                    :errors="locationButtonErrors(button, form.buttons)" />
+                </div>
+                <div
+                  v-else
+                  class="flex space-x-1 border-t pt-2">
                   <FormInput
                     v-model="button.text"
                     :name="$t('Button text')"
@@ -913,6 +935,7 @@
                   v-else-if="item.type === 'URL'"
                   :src="'/images/icons/link.png'"
                   class="h-4" />
+                <span v-else-if="isLocationButton(item)">📍</span>
                 <img
                   v-else
                   :src="'/images/icons/reply.png'"
@@ -986,6 +1009,15 @@ import FormToggleSwitch from '@/Components/FormToggleSwitch.vue'
 import Modal from '@/Components/Modal.vue'
 import BodyTextArea from '@/Components/Template/BodyTextArea.vue'
 import HeaderTextArea from '@/Components/Template/HeaderTextArea.vue'
+import LocationButtonFields from '@/Components/Template/LocationButtonFields.vue'
+import {
+  canAddLocationButton,
+  isLocationButton,
+  locationButtonErrors,
+  markLocationButton,
+  newLocationButton,
+} from '@/Composables/templateLocationButton.js'
+import { useTrans } from '@/Composables/useTrans'
 import { Link, router } from '@inertiajs/vue3'
 import axios from 'axios'
 import { computed, ref, watch } from 'vue'
@@ -993,6 +1025,7 @@ import 'vue3-toastify/dist/index.css'
 import AppLayout from './../Layout/App.vue'
 
 const props = defineProps(['languages', 'template'])
+const trans = useTrans()
 const headerCharacterLimit = ref('60')
 const headerCharacterCount = ref('0')
 const bodyCharacterLimit = ref('1098')
@@ -1057,7 +1090,9 @@ const form = ref({
   },
   code_expiration: extractComponent('FOOTER', 'code_expiration_minutes') ? true : false,
   set_custom_validity_period: false,
-  buttons: extractComponent('BUTTONS', 'buttons'),
+  // مصفوفة دائماً (قالب بلا أزرار كان يُعطي null فيسقط «إضافة زرّ»)، وزرّ
+  // «طلب الموقع» معلَّم بنصّ رسالته من عمود القالب.
+  buttons: markLocationButton(extractComponent('BUTTONS', 'buttons') ?? [], props.template.location_request),
   authentication_button: {
     type: 'OTP',
     otp_type: extractButtonParam('otp_type') ? extractButtonParam('otp_type').toLowerCase() : null,
@@ -1193,8 +1228,20 @@ const addButton = ($type) => {
       type: 'COPY_CODE',
       example: null,
     })
+  } else if ($type === 'location') {
+    if (canAddLocation.value) {
+      form.value.buttons.push(newLocationButton(
+        trans('Share location'),
+        trans('Please share your location so we can reach you accurately.'),
+      ))
+    }
   }
 }
+
+const canAddLocation = computed(() => canAddLocationButton(form.value.buttons, {
+  category: form.value.category,
+  isCarousel: false,
+}))
 
 const addSupportedApp = () => {
   const appsCount = form.value.authentication_button.supported_apps.length
@@ -1246,6 +1293,14 @@ const isFormValid = computed(() => {
     if (form.value.body.text === null || form.value.body.text.trim() === '') {
       return false
     }
+  }
+
+  if (
+    form.value.category !== 'AUTHENTICATION' &&
+    Array.isArray(form.value.buttons) &&
+    form.value.buttons.some((button) => locationButtonErrors(button, form.value.buttons).length > 0)
+  ) {
+    return false
   }
 
   return true

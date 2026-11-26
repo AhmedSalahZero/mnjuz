@@ -49,7 +49,7 @@
       <div class="text-xs text-gray-600 mb-2">
         <span class="font-medium">{{ $t('Team members') }}:</span>
         <span v-if="chosenNames.length === 0" class="text-red-500"> {{ $t('No team member selected') }}</span>
-        <span v-else> {{ chosenNames.join('، ') }}</span>
+        <span v-else> {{ chosenNames.join(nameSeparator) }}</span>
       </div>
 
       <div v-if="!ticketingActive" class="mb-2 text-xs bg-amber-50 text-amber-800 border border-amber-200 rounded-md px-2 py-1.5">
@@ -167,6 +167,7 @@ import { useTrans } from '@/Composables/useTrans'
 import NodeEditModal from './NodeEditModal.vue'
 import { ref, reactive, computed } from 'vue'
 import { usePage } from '@inertiajs/vue3'
+import { useI18n } from 'vue-i18n'
 import { Handle, Position, useVueFlow, useNode } from '@vue-flow/core'
 import FormCheckbox from '../../../../../../../../resources/js/Components/FormCheckbox.vue'
 import ChannelPicker from '../../../../../../../../resources/js/Components/ChannelPicker.vue'
@@ -179,6 +180,10 @@ const props = defineProps({
 
 const trans = useTrans()
 const page = usePage()
+const { locale } = useI18n()
+
+// الفاصلة العربية للعربية وحدها؛ كانت «، » في كل اللغات.
+const nameSeparator = computed(() => (String(locale.value).startsWith('ar') ? '، ' : ', '))
 
 const { removeNodes } = useVueFlow()
 const node = useNode()

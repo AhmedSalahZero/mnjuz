@@ -17,6 +17,9 @@
     import DropdownItemGroup from '@/Components/DropdownItemGroup.vue';
     import DropdownItem from '@/Components/DropdownItem.vue';
     import Pagination from '@/Components/Pagination.vue';
+    import { useTrans } from '@/Composables/useTrans';
+
+    const trans = useTrans();
 
     const props = defineProps({
         rows: {
@@ -68,6 +71,20 @@
         })
     }
 
+    // نوع الرد بلغة المستخدم: كان يُمرَّر خاماً (image، audio) إلى $t فيظهر كما هو في كل اللغات.
+    const replyTypeLabels = {
+        text: 'Text',
+        image: 'Image',
+        audio: 'Audio',
+        template: 'Template',
+        location_request: 'Location request',
+    };
+
+    const replyTypeLabel = (metadata) => {
+        const type = JSON.parse(metadata)?.type;
+        return replyTypeLabels[type] ? trans(replyTypeLabels[type]) : type;
+    };
+
     const capitalizeString = (str) => {
         // Check if the string is empty or null
         if (!str) return '';
@@ -117,7 +134,7 @@
                         </div>
                     </TableBodyRowItem>
                     <TableBodyRowItem class="capitalize">
-                        <span class="py-1 rounded-[5px] text-xs px-3 bg-[#ddebf7] text-slate-700">{{ $t(JSON.parse(item.metadata).type) }}</span>
+                        <span class="py-1 rounded-[5px] text-xs px-3 bg-[#ddebf7] text-slate-700">{{ replyTypeLabel(item.metadata) }}</span>
                     </TableBodyRowItem>
                     <TableBodyRowItem class="hidden sm:table-cell">{{ item.updated_at }}</TableBodyRowItem>
                     <TableBodyRowItem :position="'last'">

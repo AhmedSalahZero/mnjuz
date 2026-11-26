@@ -231,6 +231,9 @@ class PabblyService
 
                 //Set subscription plan
                 $subscriptionPlan = SubscriptionPlan::where('uuid', $result['data']['plan']['plan_code'])->first();
+                // الباقة السارية قبل أن تُكتب الجديدة: حدود الشهر الجاري تُقاس بها
+                // حين يبدأ الدفع شهراً جديداً (PlanUsage::carryOver).
+                $previousPlanId = Subscription::where('organization_id', $organizationId)->value('plan_id');
                 $subscription = Subscription::where('organization_id', $organizationId)->update([
                     'plan_id' => $subscriptionPlan->id
                 ]);
@@ -253,7 +256,7 @@ class PabblyService
                 ]);
 
                 $subscriptionService = new SubscriptionService();
-                $subscriptionService->updateSubscriptionPlan($organizationId, $subscriptionPlan->id, $userId);
+                $subscriptionService->updateSubscriptionPlan($organizationId, $subscriptionPlan->id, $userId, null, $previousPlanId !== null ? (int) $previousPlanId : null);
 
                 return response()->json(['message' => __('Payment processed successfully!')], 200);
             }

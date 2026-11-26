@@ -13,6 +13,6 @@ class NotRoleUser implements Rule
 
     public function message()
     {
-        return 'The :attribute cannot be "user".';
+        return __('The :attribute cannot be "user".');
     }
 }

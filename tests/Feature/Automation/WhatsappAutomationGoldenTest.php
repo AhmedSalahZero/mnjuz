@@ -136,6 +136,33 @@ class WhatsappAutomationGoldenTest extends FlowBuilderTestCase
         $this->assertMatchesGolden('flow_media_cta_and_list');
     }
 
+    /** خطوة «طلب الموقع» ثم ما بعدها حين يشارك العميل موقعه. اللقطة كُتبت يدوياً قبل الخطوة. */
+    public function test_flow_location_request(): void
+    {
+        $location = $this->rawNode('2', 'location_request', [
+            'type' => 'location request',
+            'body' => 'شاركنا موقعك يا {first_name}',
+        ]);
+
+        $this->makeFlow(
+            [$this->startNode('keywords', 'start'), $location, $this->textNode('3', 'شكراً، وصلنا موقعك')],
+            [['1', '2'], ['2', '3']]
+        );
+
+        $this->receive('start');
+
+        $shared = Chat::create([
+            'organization_id' => $this->contact->organization_id,
+            'contact_id' => $this->contact->id,
+            'type' => 'inbound',
+            'metadata' => json_encode(['type' => 'location', 'location' => ['latitude' => 24.7136, 'longitude' => 46.6753], 'context' => ['id' => 'wamid.FLOW-1']]),
+            'status' => 'delivered',
+        ]);
+        app(\App\Services\AutoReplyService::class)->checkAutoReply($shared, false);
+
+        $this->assertMatchesGolden('flow_location_request');
+    }
+
     /** المساعد الذكي يرسل على v18.0 بخلاف البقية — يجب أن يبقى كذلك. */
     public function test_ai_text_reply(): void
     {

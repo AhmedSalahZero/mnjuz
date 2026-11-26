@@ -118,12 +118,8 @@
                 <div>
                   <FormSelect
                     v-model="editForm.config.condition_type"
-                    name="Condition Type"
-                    :options="[
-                      { value: 'message_contains', label: 'Message Contains' },
-                      { value: 'message_equals', label: 'Message Equals' },
-                      { value: 'contact_field', label: 'Contact Field' }
-                    ]"
+                    :name="$t('Condition Type')"
+                    :options="conditionTypeOptions"
                     required
                   />
                 </div>
@@ -133,20 +129,14 @@
                   <div class="space-y-3">
                     <FormSelect
                       v-model="editForm.config.field_name"
-                      name="Contact Field"
+                      :name="$t('Contact Field')"
                       :options="availableContactFields"
                       required
                     />
                     <FormSelect
                       v-model="editForm.config.field_operator"
-                      name="Operator"
-                      :options="[
-                        { value: 'equals', label: 'Equals' },
-                        { value: 'contains', label: 'Contains' },
-                        { value: 'not_equals', label: 'Not Equals' },
-                        { value: 'is_empty', label: 'Is Empty' },
-                        { value: 'is_not_empty', label: 'Is Not Empty' }
-                      ]"
+                      :name="$t('Operator')"
+                      :options="operatorOptions"
                       required
                     />
                   </div>
@@ -185,7 +175,7 @@
                       <div>
                         <FormInput
                           v-model="condition.value"
-                          name="Value"
+                          :name="$t('Value')"
                           type="text"
                           :placeholder="getValuePlaceholder(editForm.config.condition_type)"
                           required
@@ -279,18 +269,18 @@ const availableContactFields = computed(() => {
   
   // Standard fields
   fields.push(
-    { value: 'first_name', label: 'First Name' },
-    { value: 'last_name', label: 'Last Name' },
-    { value: 'email', label: 'Email' }
+    { value: 'first_name', label: trans('First Name') },
+    { value: 'last_name', label: trans('Last Name') },
+    { value: 'email', label: trans('Email') }
   )
   
   // Address fields
   fields.push(
-    { value: 'address.street', label: 'Street' },
-    { value: 'address.city', label: 'City' },
-    { value: 'address.state', label: 'State' },
-    { value: 'address.zip', label: 'Zip Code' },
-    { value: 'address.country', label: 'Country' }
+    { value: 'address.street', label: trans('Street') },
+    { value: 'address.city', label: trans('City') },
+    { value: 'address.state', label: trans('State') },
+    { value: 'address.zip', label: trans('Zip Code') },
+    { value: 'address.country', label: trans('Country') }
   )
   
   // Custom fields
@@ -307,8 +297,22 @@ const availableContactFields = computed(() => {
 const actionName = computed(() => {
   const actionConfig = config.value
   const conditionCount = actionConfig.conditions?.length || 0
-  return conditionCount > 0 ? `Conditional (${conditionCount} conditions)` : 'Conditional'
+  return conditionCount > 0 ? trans('Conditional ({count} conditions)', { count: conditionCount }) : trans('Conditional')
 })
+
+const conditionTypeOptions = [
+  { value: 'message_contains', label: trans('Message Contains') },
+  { value: 'message_equals', label: trans('Message Equals') },
+  { value: 'contact_field', label: trans('Contact Field') },
+]
+
+const operatorOptions = [
+  { value: 'equals', label: trans('Equals') },
+  { value: 'contains', label: trans('Contains') },
+  { value: 'not_equals', label: trans('Not Equals') },
+  { value: 'is_empty', label: trans('Is Empty') },
+  { value: 'is_not_empty', label: trans('Is Not Empty') },
+]
 
 const editForm = reactive({
   config: {},
@@ -435,51 +439,52 @@ const getDefaultHandleStyle = () => {
 const getConditionTypeLabel = (type) => {
   switch (type) {
     case 'message_contains':
-      return 'Message Contains';
+      return trans('Message Contains');
     case 'message_equals':
-      return 'Message Equals';
+      return trans('Message Equals');
     case 'contact_field':
-      return 'Contact Field';
+      return trans('Contact Field');
 
     default:
-      return 'Unknown Condition Type';
+      return trans('Unknown Condition Type');
   }
 };
 
 const getConditionValue = (condition) => {
-  if (!condition || !condition.value) return 'No value set';
+  if (!condition || !condition.value) return trans('No value set');
   
   const conditionType = config.value.condition_type;
   
   switch (conditionType) {
     case 'message_contains':
-      return `Message contains "${condition.value}"`;
+      return trans('Message contains "{value}"', { value: condition.value });
     case 'message_equals':
-      return `Message equals "${condition.value}"`;
+      return trans('Message equals "{value}"', { value: condition.value });
     case 'contact_field':
-      if (!config.value.field_name) return 'Contact field (no field selected)';
+      if (!config.value.field_name) return trans('Contact field (no field selected)');
       const fieldLabel = availableContactFields.value.find(f => f.value === config.value.field_name)?.label || config.value.field_name;
       const operator = config.value.field_operator;
-      if (operator === 'is_empty') return `${fieldLabel} is empty`;
-      if (operator === 'is_not_empty') return `${fieldLabel} is not empty`;
-      return `${fieldLabel} ${operator} "${condition.value}"`;
+      if (operator === 'is_empty') return trans('{field} is empty', { field: fieldLabel });
+      if (operator === 'is_not_empty') return trans('{field} is not empty', { field: fieldLabel });
+      const operatorLabel = operatorOptions.find(o => o.value === operator)?.label || operator;
+      return `${fieldLabel} ${operatorLabel} "${condition.value}"`;
 
     default:
-      return `Value: "${condition.value}"`;
+      return trans('Value: "{value}"', { value: condition.value });
   }
 };
 
 const getValuePlaceholder = (type) => {
   switch (type) {
     case 'message_contains':
-      return 'Enter text to search for...';
+      return trans('Enter text to search for...');
     case 'message_equals':
-      return 'Enter exact message...';
+      return trans('Enter exact message...');
     case 'contact_field':
-      return 'Enter value to compare...';
+      return trans('Enter value to compare...');
 
     default:
-      return 'Enter value...';
+      return trans('Enter value...');
   }
 };
 

@@ -78,7 +78,7 @@
               <div>
                 <FormTextArea
                   v-model="editForm.config.prompt"
-                  name="AI Prompt"
+                  :name="$t('AI Prompt')"
                   rows="4"
                   :placeholder="$t('Enter the prompt for AI response... (optional)')"
                 />
@@ -89,10 +89,10 @@
               <div>
                 <FormSelect
                   v-model="editForm.config.proceed_condition"
-                  name="Proceed Condition"
+                  :name="$t('Proceed Condition')"
                   :options="[
-                    { value: 'always', label: 'Always Proceed' },
-                    { value: 'confidence_threshold', label: 'Wait for High Confidence' }
+                    { value: 'always', label: $t('Always Proceed') },
+                    { value: 'confidence_threshold', label: $t('Wait for High Confidence') }
                   ]"
                   required
                 />
@@ -101,7 +101,7 @@
                 <div>
                   <FormInput
                     v-model="editForm.config.confidence_threshold"
-                    name="Confidence Threshold"
+                    :name="$t('Confidence Threshold')"
                     type="number"
                     min="0.1"
                     max="1"
@@ -116,9 +116,9 @@
                 <div>
                   <FormTextArea
                     v-model="editForm.config.low_confidence_message"
-                    name="Low Confidence Message"
+                    :name="$t('Low Confidence Message')"
                     rows="2"
-                    placeholder="I'm not confident about my response. Could you rephrase your question?"
+                    :placeholder="$t('I\'m not confident about my response. Could you rephrase your question?')"
                   />
                   <p class="text-xs text-gray-500 mt-1">
                     {{ $t('Message sent when AI confidence is below the threshold. Leave empty for default message.') }}
@@ -203,9 +203,11 @@ const actionName = computed(() => {
   const actionConfig = config.value
   if (actionConfig.proceed_condition === 'confidence_threshold') {
     const threshold = (actionConfig.confidence_threshold || 0.8) * 100
-    return `AI Response (${threshold}% confidence)`
+    return trans('AI Response ({threshold}% confidence)', { threshold })
   }
-  return actionConfig.prompt ? `AI Response: ${actionConfig.prompt.substring(0, 30)}${actionConfig.prompt.length > 30 ? '...' : ''}` : 'AI Response'
+  return actionConfig.prompt
+    ? trans('AI Response: {prompt}', { prompt: `${actionConfig.prompt.substring(0, 30)}${actionConfig.prompt.length > 30 ? '...' : ''}` })
+    : trans('AI Response')
 })
 const editForm = reactive({
   config: {},

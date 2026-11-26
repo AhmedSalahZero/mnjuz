@@ -295,10 +295,13 @@ class ChatImportValidationTest extends ChatImportTestCase
         $this->assertSame(ChatImport::QUEUED, $import->status);
     }
 
-    public function test_reaching_the_message_limit_exactly_is_rejected(): void
+    /**
+     * حدّ الرسائل شهري، والمستورد تاريخٌ قديم لا يُحسب من الشهر. فالقاعدة:
+     * الملف الواحد لا يتجاوز حدّ رسائل الشهر (وإلا استُورد بلا سقف).
+     */
+    public function test_a_file_larger_than_the_monthly_message_limit_is_rejected(): void
     {
-        // بلوغ حدّ الرسائل يوقف الردّ الآلي ويُقفل الإرسال: count >= limit.
-        $this->setLimits(['message_limit' => 2]);
+        $this->setLimits(['message_limit' => 1]);
 
         $import = $this->validate($this->makeImport($this->csv([
             ['966501110001', '', '2026-05-23 10:00:00', 'in', 'a'],
@@ -308,7 +311,8 @@ class ChatImportValidationTest extends ChatImportTestCase
         $this->assertSame(ChatImport::INVALID, $import->status);
         $this->assertStringContainsString('2 new messages', $import->error_message);
 
-        $this->setLimits(['message_limit' => 3]);
+        // بقدر الحدّ تماماً: يُقبل، فالمستورد لا يستهلك رصيد الشهر.
+        $this->setLimits(['message_limit' => 2]);
         $this->assertSame(ChatImport::QUEUED, $this->validate($this->makeImport($this->csv([
             ['966501110001', '', '2026-05-23 10:00:00', 'in', 'a'],
             ['966501110001', '', '2026-05-23 10:01:00', 'in', 'b'],

@@ -163,6 +163,11 @@ class ProfileController extends BaseController
         $metadataArray['campaigns']['resend_intervals'] = $request->input('resend_intervals');
         $metadataArray['campaigns']['failed_campaign_group'] = $request->input('failed_campaign_group');
 
+        // بشرط وجوده: صفحةٌ فُتحت قبل إضافة الحقل لا ترسله، فلا تمحو ما حفظه التاجر.
+        if ($request->has('campaign_send_pause_minutes')) {
+            $metadataArray['campaigns']['send_pause_minutes'] = (int) $request->input('campaign_send_pause_minutes');
+        }
+
         if (! isset($metadataArray['support'])) {
             $metadataArray['support'] = [];
         }

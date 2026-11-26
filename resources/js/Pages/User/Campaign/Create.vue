@@ -16,7 +16,8 @@
             <CampaignForm :templates="templates" :contactGroups="contactGroups" :settings="settings"
                 :connectedChannels="connectedChannels || []" :channelCapabilities="channelCapabilities || {}"
                 :campaignChannels="campaignChannels || []" :channelTemplates="channelTemplates || {}"
-                :organizationName="organizationName || ''"/>
+                :organizationName="organizationName || ''" :maxSelectedContacts="maxSelectedContacts || 5000"
+                :contactFieldOptions="contactFieldOptions || []"/>
         </div>
     </AppLayout>
 </template>
@@ -32,5 +33,5 @@
 
 const trans = useTrans();
 
-    const props = defineProps(['templates', 'contactGroups', 'settings', 'connectedChannels', 'channelCapabilities', 'campaignChannels', 'channelTemplates', 'organizationName']);
+    const props = defineProps(['templates', 'contactGroups', 'settings', 'connectedChannels', 'channelCapabilities', 'campaignChannels', 'channelTemplates', 'organizationName', 'maxSelectedContacts', 'contactFieldOptions']);
 </script>

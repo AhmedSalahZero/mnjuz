@@ -665,7 +665,7 @@ class ContactsImport extends \PhpOffice\PhpSpreadsheet\Cell\StringValueBinder im
 
         $usageLimit = 0;
 
-        if ($subscription->status === 'trial' && $subscription->valid_until > now()) {
+        if ($subscription->status === 'trial' && !$subscription->hasEnded()) {
             $limit = optional(Setting::where('key', 'trial_limits')->first())->value;
             $usageLimit = $limit ? json_decode($limit, true)['contacts'] ?? 0 : 0;
         } else {

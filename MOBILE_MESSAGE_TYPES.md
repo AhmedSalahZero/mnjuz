@@ -699,6 +699,8 @@
 | `button.text` | النصّ المعروض | نعم |
 | `button.payload` | القيمة الداخلية | نعم |
 
+**اعرض `button.text` دائماً لا `payload`.** ضغطة زرّ «مشاركة الموقع» في قالب تصل `payload` بقيمة داخلية `mnjz:location_request:<uuid القالب>`، وبعدها مباشرةً رسالة صادرة `location_request: true` (5.1) أرسلها النظام، ثم موقع العميل (5.7) حين يشاركه.
+
 
 **مثال كامل — ردّ على زر قالب:**
 
@@ -999,6 +1001,42 @@ SEED_ORG_ID=211 SEED_MEDIA_BASE_URL=http://127.0.0.1:8000 \
 
 ما **لا** يحمله الإشعار: `metadata` · `media` · `wam_id` · `status` · `logs` · معرّف الرسالة نفسه.
 الاستخدام الصحيح: الإشعار يفتح المحادثة على `chatId` (= contact_id)، والمحتوى يأتي من `list-messages-from-uuid-to-end` أو من Pusher.
+
+### 8.1 رسالة جماعية من إدارة المنصّة (`type = platform_announcement`)
+
+يرسلها أدمن المنصّة إلى ملّاك المنشآت (`SendPlatformAnnouncementPushJob`). تصل إلى المالك الداخل في التطبيق فقط (`current_mobile_organization_id` غير فارغ)، ولكل أجهزته.
+
+```json
+{
+  "notification": {
+    "title": "حدّث التطبيق",
+    "body": "صدر إصدار جديد من تطبيق الجوال، يرجى التحديث."
+  },
+  "data": {
+    "type": "platform_announcement",
+    "announcementUuid": "9b2f0c1e-6a3d-4f7b-9c55-2d8e1f4a7b10",
+    "contactFullName": "",
+    "phone": "",
+    "chatId": "",
+    "organizationId": "211",
+    "userId": "1234",
+    "createdAt": "2026-11-25 12:00:00"
+  }
+}
+```
+
+| العمود | القيمة | nullable |
+|---|---|---|
+| `notification.title` | عنوان الرسالة كما كتبه الأدمن (حتى 100 حرف) | لا |
+| `notification.body` | نصّ الرسالة (حتى 500 حرف) | لا |
+| `data.type` | `platform_announcement` دائماً. إشعار المحادثة لا يحمل `type` | لا |
+| `data.announcementUuid` | معرّف الرسالة الجماعية | لا |
+| `data.contactFullName` · `data.phone` · `data.chatId` | فارغة دائماً: الرسالة ليست محادثة | `""` |
+| `data.organizationId` | منشأة المالك المفتوحة في التطبيق إن كانت من جمهور الرسالة، وإلا أوّل منشآته فيه | لا |
+| `data.userId` | المالك المستلِم | لا |
+| `data.createdAt` | وقت إرسال الإشعار | لا |
+
+**عند الضغط:** إن كان `data.type = platform_announcement` فلا تُفتح محادثة (`chatId` فارغ). يكفي فتح التطبيق، أو عرض العنوان والنصّ من الإشعار نفسه. لا يوجد في هذه المرحلة endpoint لقائمة هذه الرسائل أو لتعليمها مقروءة.
 
 ---
 

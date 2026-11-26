@@ -491,6 +491,43 @@ class ContactController extends BaseController
         );
     }
 
+    /**
+     * إلغاء الاشتراك في العروض أو إعادته من صفحة جهة الاتصال.
+     *
+     * العلامة وحدها، للرقم كلّه (صفوفه القديمة معه): المجموعات تبقى كما هي،
+     * فالتراجع لا يخسر عضويات. الإزالة من المجموعات لإجراء المسار وحده.
+     *
+     * الحصر بمنشأة الجلسة: المعرّف يأتي من المتصفّح.
+     */
+    public function marketing(Request $request, string $uuid)
+    {
+        $validated = $request->validate(['opted_out' => 'required|boolean']);
+
+        $contact = Contact::where('organization_id', $this->getCurrentOrganizationId())
+            ->where('uuid', $uuid)
+            ->whereNull('deleted_at')
+            ->firstOrFail();
+
+        $optOut = (bool) $validated['opted_out'];
+        $service = app(\App\Services\MarketingOptOut::class);
+        $optOut ? $service->optOut($contact) : $service->resubscribe($contact);
+
+        ActivityLogger::log(
+            ActivityLogger::CONTACT_UPDATED,
+            trim(($contact->first_name ?? '') . ' ' . ($contact->last_name ?? '')) ?: $contact->phone,
+            'contact',
+            $contact->id,
+            ['marketing_opted_out' => $optOut]
+        );
+
+        return back()->with('status', [
+            'type' => 'success',
+            'message' => $optOut
+                ? __('The contact will no longer receive campaigns.')
+                : __('The contact will receive campaigns again.'),
+        ]);
+    }
+
     public function delete(Request $request)
     {
         $request->validate([

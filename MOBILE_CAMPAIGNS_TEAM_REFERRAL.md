@@ -2,7 +2,7 @@
 
 ثلاثة أقسام كانت في الويب وحده (أو غير موجودة أصلاً):
 
-- **الحملات**: 10 نقاط.
+- **الحملات**: 12 نقطة.
 - **الفريق**: 7 نقاط.
 - **ادعُ صديقاً**: نقطتان، وهي للتطبيق وحده ولا شاشة لها في لوحة التحكم.
 
@@ -16,6 +16,34 @@ Accept-Language: ar        // أو en — لغة الرسائل والأخطاء
 
 وللتجربة على localhost: **Postman collection** جاهزة. التفاصيل في [قسم الاختبار](#الاختبار).
 
+> **جديد (2026-11-22): حقول جهة الاتصال المخصّصة في قائمة «ديناميكي».**
+>
+> إضافة؛ النسخة المنشورة تعمل كما هي:
+> - `dynamic_fields` في [`GET /campaigns/options`](#get-campaignsoptions) و[`GET /campaigns/templates/{uuid}`](#get-campaignstemplatesuuid) تلحق بها حقول المنشأة (إعدادات جهات الاتصال) بعد الخمسة الأساسية، بترتيب الإعدادات: `{ "id": "field:عدد الطلبات", "label": "عدد الطلبات" }`.
+> - أرسل `id` كما هو في `value`، كأيّ عنصر آخر. لا تبنِه في التطبيق من اسم الحقل؛ خذه من القائمة.
+> - جهة اتصال بلا قيمة في الحقل تصلها «-».
+> - `dynamic_values` (النسخ القديمة) لم تتغيّر: الخمسة الأساسية وحدها.
+> - `POST /campaigns` يرفض حقلاً حُذف أو لا تملكه المنشأة برسالة في `errors` (مثلاً `body.parameters.0.value`)، وقواعد الطول والرابط صارت للقيمة الثابتة وحدها (انظر [قواعد الأزرار](#get-campaignstemplatesuuid)).
+>
+> **جديد (2026-11-22): «إرسال إلى» صار وضعين — مجموعة، أو جهات اتصال محددة.**
+>
+> كل التغييرات إضافية؛ النسخة المنشورة من التطبيق تعمل كما هي:
+> - `POST /campaigns` يقبل `audience` و`contact_uuids`. بلا `audience` يبقى الطلب القديم (`contacts` = `all` أو uuid مجموعة) كما هو. [التفاصيل](#post-campaigns).
+> - نقطتان جديدتان لشاشة الاختيار: [`GET /campaigns/recipients`](#get-campaignsrecipients) و[`GET /campaigns/recipients/ids`](#get-campaignsrecipientsids).
+> - `GET /campaigns/options` يضيف `max_selected_contacts`.
+> - `audience.type` في القائمة والتفاصيل قد يصل `contacts` (ومعه `contacts_count`). **النسخة الحالية من التطبيق تستقبله من حملات الويب أيضاً**، فيجب ألّا تسقط الشاشة مع نوع لا تعرفه.
+> - لوحة التحكم أزالت «كل جهات الاتصال» من وضع المجموعة. يُستحسن أن يفعل التطبيق مثلها؛ الخادم ما زال يقبل `all` للنسخ القديمة.
+>
+> **جديد (2026-11-24): حملات Telegram والبريد، وحدود شهرية.**
+>
+> كل التغييرات إضافية؛ النسخة المنشورة من التطبيق تعمل كما هي (بلا `channel` = حملة واتساب بقالب).
+> - `POST /campaigns` يقبل `channel` = `telegram` (`message_text` أو `channel_template`، ومرفق `message_media` اختياري) أو `email` (`subject` + `message_text` أو `channel_template`). القوالب المحفوظة لهما في `/channel-templates/{telegram|email}`.
+> - `GET /campaigns/options?channel=` يعدّ الجمهور على تلك القناة، ويضيف `audience_channel` و`campaign_channels`.
+> - `GET /campaigns/{uuid}` يضيف `message` (نصّ حملة القناة وموضوعها ومرفقها).
+> - حدّا الحملات والرسائل **شهريان** من تاريخ الدفع: `limits` في `options` يضيف `period: "monthly"` و`resets_at`.
+> - حملةٌ أكبر من المتبقّي من رسائل الشهر، بعد الحملات التي تنتظر الإرسال في الشهر نفسه، تُرفض عند الإنشاء (`400`، الخطأ على `contacts` أو `contact_uuids`)، و«إعادة إرسال الفاشل» كذلك (`422`). وإن نفد الحدّ أثناء الإرسال يفشل الباقي برمز `message_limit_reached` ويُعاد يدوياً حين يتّسع الحدّ.
+> - كل ذلك بأمثلة حقيقية في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).
+
 ---
 
 ## الصلاحيات
@@ -28,7 +56,7 @@ Accept-Language: ar        // أو en — لغة الرسائل والأخطاء
 
 **قيود إضافية:**
 - إنشاء حملة وإعادة إرسال فاشلها يحتاجان اشتراكاً فعّالاً.
-- الحملات محكومة بـ `campaign_limit`، والدعوة واستعادة عضو محكومتان بـ `team_limit`.
+- الحملات محكومة بـ `campaign_limit` (شهري من تاريخ الدفع)، والدعوة واستعادة عضو محكومتان بـ `team_limit`.
 - عند بلوغ الحدّ يصل الخطأ برسالة مترجمة جاهزة للعرض.
 
 ---
@@ -41,6 +69,8 @@ GET    /api/v1/campaigns/options               ما يحتاجه نموذج ال
 GET    /api/v1/campaigns/templates/{uuid}      هيكل معاملات القالب
 GET    /api/v1/campaigns/media-history?type=   ملفات الترويسة السابقة
 DELETE /api/v1/campaigns/media-history/{uuid}
+GET    /api/v1/campaigns/recipients            بحث «جهات اتصال محددة» (صفحة صفحة)
+GET    /api/v1/campaigns/recipients/ids        «تحديد كل النتائج»
 POST   /api/v1/campaigns                       إنشاء
 GET    /api/v1/campaigns/{uuid}                التفاصيل
 GET    /api/v1/campaigns/{uuid}/logs           المستلمون وحالة كل رسالة
@@ -53,7 +83,8 @@ DELETE /api/v1/campaigns/{uuid}                حذف
 1. `GET /campaigns/options` لعرض القوالب والمجموعات.
 2. يختار المستخدم قالباً، فتنادي `GET /campaigns/templates/{uuid}` وتحصل على هيكل جاهز.
 3. يملأ المستخدم القيم.
-4. `POST /campaigns` بالهيكل نفسه.
+4. «إرسال إلى»: **مجموعة** (من `contact_groups`)، أو **جهات اتصال محددة** (بحث `GET /campaigns/recipients` واختيار).
+5. `POST /campaigns` بالهيكل نفسه.
 
 ### `GET /campaigns/options`
 
@@ -64,17 +95,19 @@ DELETE /api/v1/campaigns/{uuid}                حذف
   ],
   "contact_groups": [ { "uuid": "…", "name": "VIP", "contacts_count": 120 } ],
   "all_contacts_count": 5400,
+  "max_selected_contacts": 5000,   // جديد (إضافة)
   "dynamic_values": ["first name", "last name", "name", "phone", "email"],
   "dynamic_fields": [
     { "id": "first name", "label": "الاسم الأول لجهة الاتصال" },
     { "id": "last name",  "label": "اسم عائلة جهة الاتصال" },
     { "id": "name",       "label": "الاسم الكامل لجهة الاتصال" },
     { "id": "phone",      "label": "هاتف جهة الاتصال" },
-    { "id": "email",      "label": "بريد جهة الاتصال" }
+    { "id": "email",      "label": "بريد جهة الاتصال" },
+    { "id": "field:عدد الطلبات", "label": "عدد الطلبات" }   // حقل أضافته المنشأة (إضافة)
   ],
   "timezone": "Asia/Riyadh",
   "now": "2026-11-05 14:20",
-  "limits": { "campaign_limit": 10, "used": 3, "remaining": 7 },
+  "limits": { "campaign_limit": 10, "used": 3, "remaining": 7, "period": "monthly", "resets_at": "2026-12-15T10:30:00+03:00" },   // period وresets_at جديدان
   "subscription_active": true
 }
 ```
@@ -82,9 +115,12 @@ DELETE /api/v1/campaigns/{uuid}                حذف
 **ملاحظات على الحقول:**
 - **القوالب** المعتمدة (`APPROVED`) فقط. قيمة `header_format` واحدة من: `TEXT` | `IMAGE` | `VIDEO` | `DOCUMENT` | `null`.
 - **`contacts_count`** هو عدد من سيصلهم فعلاً: يستثني المحذوفين ومن أوقفوا الرسائل التسويقية.
-- **`campaign_limit`**: القيمة `null` تعني بلا حدّ.
+- **`campaign_limit`**: القيمة `null` تعني بلا حدّ. الحدّ **شهري** من تاريخ الدفع: `used` حملات الشهر الحالي، و`resets_at` موعد التصفير (`null` حين لا يبقى الاشتراك سارياً حتى موعده).
+- **`max_selected_contacts`** (إضافة): أقصى عدد في «جهات اتصال محددة». يُقرأ من هنا ولا يُكتب في التطبيق؛ للجمهور الأكبر تُستعمل مجموعة.
 - **`now`** هو وقت المنشأة الحالي. استعمله لتحديد أقلّ قيمة يقبلها حقل وقت الجدولة.
 - **`dynamic_fields`** خيارات قائمة «ديناميكي». اعرض `label`، وأرسل `id` كما هو في `value`. يصل `label` بلغة `Accept-Language` (`ar`/`en`)، فلا تترجمه في التطبيق.
+  - بعد الخمسة الأساسية تأتي حقول جهة الاتصال التي أضافتها المنشأة، `id` بالشكل `field:<اسم الحقل>` و`label` اسم الحقل كما كتبه التاجر. القائمة تتغيّر بتغيّر الإعدادات، فلا تحفظها في التطبيق بين الجلسات.
+  - جهة اتصال بلا قيمة في الحقل تصلها «-» (Meta ترفض المتغيّر الفارغ).
 - **`dynamic_values`** القائمة القديمة نفسها بلا عناوين. باقية للنسخ القديمة من التطبيق فقط؛ لا تبنِ عليها شيئاً جديداً.
 
 ### `GET /campaigns/templates/{uuid}`
@@ -100,9 +136,9 @@ DELETE /api/v1/campaigns/{uuid}                حذف
                                 { "type": "text", "selection": "static", "value": "20%" } ] },
     "footer": { "text": "منجز" },
     "buttons": [
-      { "type": "QUICK_REPLY", "text": "إيقاف", "value": null, "parameters": [ { "type": "static", "value": null } ] },
+      { "type": "QUICK_REPLY", "text": "إيقاف", "value": null, "parameters": [ { "type": "static", "value": null } ], "location_request": false },
       { "type": "URL", "text": "تسوّق", "value": "https://shop.test/{{1}}",
-        "parameters": [ { "type": "static", "value": "https://shop.test/summer" } ] }
+        "parameters": [ { "type": "static", "value": "https://shop.test/summer" } ], "location_request": false }
     ]
   },
   "dynamic_values": ["first name", "last name", "name", "phone", "email"],
@@ -111,7 +147,8 @@ DELETE /api/v1/campaigns/{uuid}                حذف
     { "id": "last name",  "label": "اسم عائلة جهة الاتصال" },
     { "id": "name",       "label": "الاسم الكامل لجهة الاتصال" },
     { "id": "phone",      "label": "هاتف جهة الاتصال" },
-    { "id": "email",      "label": "بريد جهة الاتصال" }
+    { "id": "email",      "label": "بريد جهة الاتصال" },
+    { "id": "field:عدد الطلبات", "label": "عدد الطلبات" }   // حقل أضافته المنشأة (إضافة)
   ]
 }
 ```
@@ -126,9 +163,11 @@ DELETE /api/v1/campaigns/{uuid}                حذف
 
 **قواعد الأزرار:**
 - أرسل **كل** أزرار القالب بترتيبها، حتى ما ليس له معاملات: Meta تعرف الزر برقم موضعه.
-- معامل `QUICK_REPLY` مطلوب، وطوله حتى 25 حرفاً.
+- معامل `QUICK_REPLY` مطلوب، وطوله حتى 25 حرفاً — **إلا زرّ «طلب الموقع»**.
+- `buttons[].location_request = true` (جديد): زرّ «مشاركة الموقع» الذي أضافه التاجر في القالب. لا تطلب له قيمة؛ اعرض بدلها «يُرسَل تلقائياً». أرسل الزرّ في مكانه كبقية الأزرار، وقيمته فارغة أو أيّاً كانت: الخادم يضع له قيمته عند الإرسال، وحين يضغطه العميل يُرسل له طلب الموقع تلقائياً. النسخ القديمة التي ترسل قيمةً له لا تنكسر.
 - معامل `COPY_CODE` حتى 15 حرفاً.
 - معامل `URL` يجب أن يكون رابطاً صحيحاً.
+- القواعد الثلاث (ومعها حدّ 60 حرفاً للترويسة النصّية) للقيمة **الثابتة** وحدها. المعامل الديناميكي (`type`/`selection` = `dynamic`) يُقبل إن كان `id` من `dynamic_fields`، وإلا رُفض برسالة «حقل جهة الاتصال المختار لم يعد متاحاً.».
 
 **ترويسة الوسائط:**
 - لها معامل واحد دائماً.
@@ -157,10 +196,28 @@ DELETE /api/v1/campaigns/{uuid}                حذف
 |---|---|
 | `name` | مطلوب، حتى 128 حرفاً، ويخضع لـ `campaign_limit` |
 | `template` | uuid قالب في المنشأة نفسها |
-| `contacts` | `all`، أو uuid مجموعة. الجمهور الفارغ يُرفض بـ 400 |
+| `audience` | **إضافة، اختياري**: `group` (الافتراضي حين يغيب) أو `contacts` |
+| `contacts` | وضع المجموعة: uuid مجموعة (أو `all` — مقبول للنسخ القديمة، ولوحة التحكم لم تعد تعرضه). الجمهور الفارغ يُرفض بـ 400. يُتجاهل في وضع `contacts` |
+| `contact_uuids` | **إضافة**، مطلوب حين `audience = contacts`: قائمة uuids جهات الاتصال (من `GET /campaigns/recipients`)، من 1 إلى `max_selected_contacts`. في JSON مصفوفة أو نصّ JSON؛ وفي **multipart نصّ JSON واحد** (انظر أدناه). التكرار يُحذف |
 | `skip_schedule` | `true` للإرسال **فوراً**. أي قيمة أخرى أو غياب الحقل يعني جدولة |
 | `time` | مطلوب حين لا يكون `skip_schedule` بقيمة true. الصيغة `Y-m-d H:i` **بتوقيت المنشأة** (`options.timezone`) |
 | `header` و`body` و`footer` و`buttons` | الهيكل من النقطة السابقة. يجوز حذف `header` للقالب الذي بلا ترويسة |
+
+**جهات اتصال محددة** (JSON):
+
+```json
+{
+  "name": "حملة VIP",
+  "template": "<template uuid>",
+  "audience": "contacts",
+  "contact_uuids": ["<contact uuid>", "<contact uuid>"],
+  "skip_schedule": true,
+  "body": { "parameters": [ { "type": "text", "selection": "dynamic", "value": "first name" } ] }
+}
+```
+
+- الخادم يحفظ المختارين من **المنشأة نفسها** فقط؛ uuid من منشأة أخرى يُتجاهل.
+- ومن ينسحب من التسويق بعد الحفظ يُستبعد وقت الإرسال، كما في المجموعة.
 
 **رفع ملف الترويسة**: أرسل الطلب `multipart/form-data` بالمفاتيح نفسها بصيغة الأقواس:
 
@@ -178,6 +235,15 @@ body[parameters][0][type]=text
 body[parameters][0][selection]=static
 body[parameters][0][value]=…
 ```
+
+ومع «جهات اتصال محددة» في multipart تُرسل القائمة **حقلاً واحداً** نصّ JSON، لا `contact_uuids[0]=…`:
+
+```
+audience=contacts
+contact_uuids=["<contact uuid>","<contact uuid>"]
+```
+
+السبب: PHP يقطع طلب multipart بعد 1000 حقل (`max_input_vars`) **بلا خطأ**، فتُحفظ الحملة لبعض المختارين فقط.
 
 حدود الملف:
 
@@ -197,6 +263,60 @@ body[parameters][0][value]=…
 - الجمهور فارغ.
 - القالب أو المجموعة ليسا من المنشأة.
 - بلوغ `campaign_limit`، ويظهر الخطأ على حقل `name`.
+- «جهات اتصال محددة»: الخطأ على المفتاح **`contact_uuids`** — القائمة فارغة، أو أكبر من `max_selected_contacts`، أو لا أحد منها في المنشأة («جهات الاتصال المحددة لم تعد متاحة»)، أو لا تصل الحملة أحداً منهم (والرسالة تذكر العدد: منسحب من التسويق، على قناة أخرى).
+
+### `GET /campaigns/recipients`
+
+شاشة «جهات اتصال محددة»: جهات المنشأة على قناة الحملة، 20 في الصفحة افتراضياً، الأحدث أولاً.
+
+```
+GET /api/v1/campaigns/recipients?search=&page=1&per_page=20&channel=whatsapp
+```
+
+| المعامل | القواعد |
+|---|---|
+| `search` | اختياري، حتى 100 حرف. يبحث بالاسم، ورقم الجوال (بالأرقام العربية أيضاً، وبلا الأصفار البادئة)، والبريد، و**اسم المجموعة** |
+| `page` و`per_page` | `per_page` حتى 100 |
+| `channel` | اختياري: `whatsapp` (الافتراضي) أو `telegram` أو `email` |
+
+```jsonc
+{
+  "items": [
+    {
+      "uuid": "…",
+      "full_name": "سارة علي",
+      "phone": "+966 50 123 4567",   // مخفيّ بنجوم للموظّف حين يُخفي المالك الأرقام
+      "email": "sara@example.com",
+      "opted_out": false,
+      "selectable": true,             // false: لا تصله الحملة — اعرضه معطّلاً
+      "groups": ["VIP", "العيد"]
+    }
+  ],
+  "pagination": { "page": 1, "per_page": 20, "total": 240, "last_page": 12 }
+}
+```
+
+- **`selectable`** هي قاعدة الإرسال نفسها. `false` مع `opted_out: true` = منسحب من التسويق (اعرض شارة «منسحب من التسويق»)، و`false` بلا `opted_out` = لا تصله هذه الحملة لسبب آخر.
+- الخطأ في المعاملات: 400 ومعه `errors`.
+
+### `GET /campaigns/recipients/ids`
+
+زرّ «تحديد كل النتائج»: كل من **يصلهم الإرسال** ويطابقون `search` نفسه، حتى `max_selected_contacts`.
+
+```
+GET /api/v1/campaigns/recipients/ids?search=VIP&channel=whatsapp
+```
+
+```jsonc
+{
+  "contacts": [ { "uuid": "…", "full_name": "سارة علي", "phone": "+966 50 123 4567" } ],
+  "total": 240,        // كل المطابقين الذين يصلهم الإرسال
+  "truncated": false,  // true: النتائج أكثر من limit وأُرسل أوّل limit منها
+  "limit": 5000
+}
+```
+
+ادمج `contacts` مع ما اختاره المستخدم بلا تكرار، ولا تتجاوز `limit`. وحين `truncated: true` نبّه المستخدم أن الباقي لم يُحدَّد وأن الجمهور الأكبر يُرسل إلى مجموعة.
 
 ### القائمة والتفاصيل
 
@@ -211,10 +331,11 @@ GET /api/v1/campaigns?page=1&per_page=10&search=&status=
   "uuid": "…",
   "name": "حملة الشتاء",
   "status": "scheduled",
-  "channel": "whatsapp",           // جديد (إضافة): whatsapp | telegram | email — حملات الويب على تيليجرام والبريد تظهر هنا بلا قالب
+  "channel": "whatsapp",           // جديد (إضافة): whatsapp | telegram | email — حملات تيليجرام والبريد بلا قالب (`template: null`)
   "failure_reason": null,          // "no_contacts" حين تفشل الحملة لأن جمهورها فارغ
   "template": { "uuid": "…", "name": "welcome_offer", "language": "ar" },   // null لحملة تيليجرام أو بريد
   "audience": { "type": "group", "group": { "uuid": "…", "name": "VIP" } },   // أو { "type": "all", "group": null }
+                                   // أو (إضافة) { "type": "contacts", "group": null, "contacts_count": 12 } — «جهات اتصال محددة»
   "stats": { "total": 120, "sent": 118, "delivered": 110, "read": 75, "failed": 2 },
   "scheduled_at": "2026-12-01T10:30:00+03:00",
   "created_at": "2026-11-05T14:21:07+03:00",
@@ -223,12 +344,13 @@ GET /api/v1/campaigns?page=1&per_page=10&search=&status=
 ```
 
 **ما تضيفه نقطة التفاصيل `GET /campaigns/{uuid}` على هذا:**
-- `metadata`: معاملات القالب كما حُفظت.
+- `metadata`: معاملات القالب كما حُفظت (حملة واتساب).
+- `message` (جديد): رسالة حملة تيليجرام أو البريد — `{text, subject, media, template, has_design}`، و`null` لحملة واتساب.
 - `resendable_count`: عدد الرسائل التي ستُعاد فعلاً لو ضُغط زرّ إعادة الإرسال.
 
 التواريخ كلها بتوقيت المنشأة بصيغة ISO 8601. والحملة المجدولة ليس لها سجلّات بعد: إحصاءاتها أصفار حتى يحين وقتها.
 
-حملة البريد (`channel: "email"`) لا تتتبّع التسليم ولا القراءة: `delivered` و`read` صفر دائماً، و`sent` ما قبله خادم بريد التاجر. وتيليجرام لا يُبلغ البوت بالتسليم ولا القراءة كذلك. إنشاء الحملة من التطبيق يبقى واتساب كما هو (بلا `channel` = واتساب).
+حملة البريد (`channel: "email"`) لا تتتبّع التسليم ولا القراءة: `delivered` و`read` صفر دائماً، و`sent` ما قبله خادم بريد التاجر. وتيليجرام لا يُبلغ البوت بالتسليم ولا القراءة كذلك. بلا `channel` تبقى الحملة واتساب كما كانت.
 
 ### المستلمون — `GET /campaigns/{uuid}/logs`
 
@@ -236,12 +358,12 @@ GET /api/v1/campaigns?page=1&per_page=10&search=&status=
 ?page=1&per_page=25&status=failed&search=سارة
 ```
 
-قيمة `status` واحدة من: `pending` | `sent` | `delivered` | `read` | `failed`. أمّا `search` فيبحث في الاسم والرقم.
+قيمة `status` واحدة من: `pending` | `sent` | `delivered` | `read` | `failed`. أمّا `search` فيبحث في الاسم والرقم، وفي البريد أيضاً لحملة البريد. وفي حملة البريد `sent` = ما قبله خادم البريد، و`delivered`/`read` فارغان دائماً.
 
 ```jsonc
 {
   "id": 9812,
-  "contact": { "uuid": "…", "name": "خالد", "phone": "+966501234567" },
+  "contact": { "uuid": "…", "name": "خالد", "phone": "+966501234567", "email": null },   // email جديد: عنوان مستلم البريد، null للموظّف حين تُخفى الأرقام
   "status": "failed",
   "retry_count": 1,
   "error": {
@@ -473,6 +595,7 @@ GET /api/v1/referral/referrals    من سجّلوا بالرابط
 
 ```
 php artisan test tests/Feature/MobileApi/MobileCampaignTest.php \
+                 tests/Feature/MobileApi/MobileCampaignSelectedContactsTest.php \
                  tests/Feature/MobileApi/MobileTeamTest.php \
                  tests/Feature/MobileApi/MobileReferralTest.php \
                  tests/Unit/WhatsappErrorExplainerTest.php
@@ -489,17 +612,19 @@ php artisan test tests/Feature/MobileApi/MobileCampaignTest.php \
 | 3 | `GET /campaigns/templates/{uuid}` | الجميع |
 | 4 | `GET /campaigns/media-history` | الجميع |
 | 5 | `DELETE /campaigns/media-history/{uuid}` | الجميع |
-| 6 | `POST /campaigns` | الجميع · اشتراك فعّال · `campaign_limit` |
-| 7 | `GET /campaigns/{uuid}` | الجميع |
-| 8 | `GET /campaigns/{uuid}/logs` | الجميع |
-| 9 | `POST /campaigns/{uuid}/resend-failed` | الجميع · اشتراك فعّال |
-| 10 | `DELETE /campaigns/{uuid}` | الجميع |
-| 11 | `GET /team` | owner · manager |
-| 12 | `POST /team/invite` | owner · manager · `team_limit` |
-| 13 | `POST /team/invites/{id}/resend` | owner · manager |
-| 14 | `DELETE /team/invites/{id}` | owner · manager |
-| 15 | `PUT /team/{uuid}` | owner · manager |
-| 16 | `DELETE /team/{uuid}` | owner · manager |
-| 17 | `POST /team/{uuid}/restore` | owner · manager · `team_limit` |
-| 18 | `GET /referral` | الجميع |
-| 19 | `GET /referral/referrals` | الجميع |
+| 6 | `GET /campaigns/recipients` | الجميع |
+| 7 | `GET /campaigns/recipients/ids` | الجميع |
+| 8 | `POST /campaigns` | الجميع · اشتراك فعّال · `campaign_limit` |
+| 9 | `GET /campaigns/{uuid}` | الجميع |
+| 10 | `GET /campaigns/{uuid}/logs` | الجميع |
+| 11 | `POST /campaigns/{uuid}/resend-failed` | الجميع · اشتراك فعّال |
+| 12 | `DELETE /campaigns/{uuid}` | الجميع |
+| 13 | `GET /team` | owner · manager |
+| 14 | `POST /team/invite` | owner · manager · `team_limit` |
+| 15 | `POST /team/invites/{id}/resend` | owner · manager |
+| 16 | `DELETE /team/invites/{id}` | owner · manager |
+| 17 | `PUT /team/{uuid}` | owner · manager |
+| 18 | `DELETE /team/{uuid}` | owner · manager |
+| 19 | `POST /team/{uuid}/restore` | owner · manager · `team_limit` |
+| 20 | `GET /referral` | الجميع |
+| 21 | `GET /referral/referrals` | الجميع |

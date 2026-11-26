@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Models\Contact;
 use App\Models\WebChatVisitor;
+use App\Services\MarketingOptOut;
 use App\Services\Messaging\Channel;
 use App\Services\PhoneService;
 
@@ -48,6 +49,42 @@ class ContactObserver
         }
 
         $contact->formatted_phone = PhoneService::formatForDisplay($phone);
+    }
+
+    /**
+     * رقمٌ انسحب من التسويق في هذه المنشأة يبقى منسحباً في صفّه الجديد.
+     *
+     * جهة الاتصال تُحذف حذفاً ناعماً، والرسالة التالية من الرقم (أو الإضافة
+     * اليدوية، أو الاستيراد) تُنشئ صفّاً جديداً — كان بلا علامة فيعود إلى حملة
+     * «الكل». و«creating» يأتي بعد «saving»، فالرقم هنا مطبَّع.
+     *
+     * كل إدراج بالجملة يتخطّى المراقب يحتاج المثل بنفسه
+     * (ChatImport\ContactResolver عبر MarketingOptOut::optedOutNumbers).
+     */
+    public function creating(Contact $contact): void
+    {
+        $this->inheritMarketingOptOut($contact);
+    }
+
+    /**
+     * صفٌّ محذوف يُستعاد (استيراد جهات الاتصال) وقد انسحب رقمه على صفٍّ آخر.
+     * restore() يحفظ بعد هذا الحدث، فيُكتب الحقل مع deleted_at.
+     */
+    public function restoring(Contact $contact): void
+    {
+        $this->inheritMarketingOptOut($contact);
+    }
+
+    private function inheritMarketingOptOut(Contact $contact): void
+    {
+        if ($contact->marketing_opted_out_at !== null) {
+            return;
+        }
+
+        $at = app(MarketingOptOut::class)->inheritedOptOutAt((int) $contact->organization_id, $contact->getAttribute('phone'));
+        if ($at !== null) {
+            $contact->marketing_opted_out_at = $at;
+        }
     }
 
     /**

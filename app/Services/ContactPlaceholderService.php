@@ -170,9 +170,9 @@ class ContactPlaceholderService
      *
      * الحقول المخصّصة تُحفظ في JSON فتصل أرقاماً ومنطقيّات ومصفوفات. و(string)
      * وحدها ترمي على المصفوفة، وتُنتج "1" و"" للمنطقيّات — وهو ما لا يفهمه
-     * قارئ الرسالة.
+     * قارئ الرسالة. ومتغيّرات قالب واتساب تأخذ القاعدة نفسها (TemplateDynamicFields).
      */
-    private static function stringify(mixed $value): string
+    public static function stringify(mixed $value): string
     {
         if ($value === null) {
             return '';

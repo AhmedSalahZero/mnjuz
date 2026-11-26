@@ -3,7 +3,9 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use App\Models\Campaign;
 use App\Models\ContactGroup;
+use App\Support\CampaignContactSelection;
 use App\Rules\CampaignLimit;
 use App\Services\Carousel\CarouselSendRules;
 use App\Services\CampaignAudienceService;
@@ -18,6 +20,14 @@ class StoreCampaign extends FormRequest
         return true;
     }
 
+    /** قائمة «جهات اتصال محددة» تصل نصّ JSON أو مصفوفة؛ تصير مصفوفة واحدة. */
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('contact_uuids')) {
+            $this->merge(['contact_uuids' => CampaignContactSelection::normalize($this->input('contact_uuids'))]);
+        }
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -29,11 +39,28 @@ class StoreCampaign extends FormRequest
 
         $rules = [
             'name' => 'required',
-            'contacts' => 'required',
+            // بلا audience = مجموعة: الويب القديم وتطبيق الجوال المنشور.
+            'audience' => ['nullable', \Illuminate\Validation\Rule::in(Campaign::AUDIENCES)],
             // واتساب وتيليجرام والبريد. حملة جديدة على ماسنجر أو إنستغرام أو
             // تيك توك تُرفض؛ القائم منها يكمل إرساله (الإرسال لا يقرأ هذه القائمة).
             'channel' => ['nullable', \Illuminate\Validation\Rule::in(\App\Services\Messaging\CampaignChannels::creatable())],
         ];
+
+        if ($this->targetsSelectedContacts()) {
+            // قاعدة واحدة على القائمة لا contact_uuids.*: قواعد العناصر تتمدّد
+            // قاعدةً لكل عنصر، و5000 عنصر كانت تأخذ أكثر من ثانية في التحقّق.
+            $rules['contact_uuids'] = ['bail', 'required', 'array', 'max:' . self::maxSelectedContacts(), function (string $attribute, mixed $value, \Closure $fail) {
+                foreach ($value as $uuid) {
+                    if (!is_string($uuid) || strlen($uuid) > 64) {
+                        $fail(__('Select at least one contact.'));
+
+                        return;
+                    }
+                }
+            }];
+        } else {
+            $rules['contacts'] = 'required';
+        }
 
         // القالب لواتساب وحدها، والرسالة الحرّة لما عداها. القاعدتان
         // متعاكستان فلا تُطلبان معاً.
@@ -65,7 +92,7 @@ class StoreCampaign extends FormRequest
         $selection = $this->input('header.parameters.0.selection');
 
         // Rules for image format
-        if ($format === 'TEXT' && !empty($headerParams)) {
+        if ($format === 'TEXT' && !empty($headerParams) && !self::isDynamic($headerParams[0] ?? null)) {
             $rules['header.parameters.0.value'] = 'required|max:60'; // Max 60 characters
         }
 
@@ -98,20 +125,30 @@ class StoreCampaign extends FormRequest
         $bodyParams = $this->input('body.parameters');
         $bodyParamValue = $this->input('body.parameters.0.value');
 
-        if(!empty($bodyParams)){
+        if(!empty($bodyParams) && !self::isDynamic($bodyParams[0] ?? null)){
             $rules['body.parameters.0.value'] = 'required|max:1028';
         }
 
 
         // Check each button for specific validation rules
         $buttons = $this->input('buttons', []);
+        $locationButtonIndex = $this->locationButtonIndex();
 
         foreach ($buttons as $index => $button) {
             $buttonType = $button['type'];
-            
+
+            // المتغيّر الديناميكي يُفحص في dynamicValueRules لا هنا.
+            if (self::isDynamic($button['parameters'][0] ?? null)) {
+                continue;
+            }
+
             switch ($buttonType) {
                 case 'QUICK_REPLY':
-                    $rules["buttons.$index.parameters.0.value"] = 'required|max:25'; // Adjust max as needed
+                    // زرّ «طلب الموقع» يحمل payload نضعه نحن عند الإرسال، فلا
+                    // يُطلب من التاجر.
+                    $rules["buttons.$index.parameters.0.value"] = $locationButtonIndex !== null && (int) $index === $locationButtonIndex
+                        ? 'nullable|max:25'
+                        : 'required|max:25'; // Adjust max as needed
                     break;
                 case 'COPY_CODE':
                     $rules["buttons.$index.parameters.0.value"] = 'required|max:15'; // Adjust max as needed
@@ -126,6 +163,8 @@ class StoreCampaign extends FormRequest
             }
         }
 
+        $rules = array_merge($rules, $this->dynamicValueRules());
+
         // بطاقات الـ carousel: تُضاف قواعدها فقط حين يرسلها النموذج، فطلب
         // القالب العادي يخرج بنفس القواعد تماماً.
         if (is_array($this->input('carousel'))) {
@@ -133,6 +172,54 @@ class StoreCampaign extends FormRequest
         }
 
         return $rules;
+    }
+
+    /**
+     * متغيّر ديناميكي يُملأ من بيانات جهة الاتصال: قيمته معرّف حقل لا نصّ
+     * يكتبه التاجر، فلا تنطبق عليه قواعد الطول والرابط (اسم حقل مخصّص طويل
+     * كان يُرفض بـ max:60، وزرّ الرابط بقاعدة url). يُقبل ما يعرفه المُرسِل
+     * وحده: الأساسية، وحقول هذه المنشأة القائمة — حقلٌ حُذف بعد فتح الصفحة
+     * أو حقل منشأة أخرى كان سيصل كلَّ عميل «-» أو رقم جواله.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    private function dynamicValueRules(): array
+    {
+        $paths = [];
+
+        foreach (['header', 'body'] as $component) {
+            foreach ((array) $this->input("{$component}.parameters", []) as $index => $parameter) {
+                if (self::isDynamic($parameter)) {
+                    $paths[] = "{$component}.parameters.{$index}.value";
+                }
+            }
+        }
+
+        foreach ((array) $this->input('buttons', []) as $buttonIndex => $button) {
+            foreach ((array) (is_array($button) ? ($button['parameters'] ?? []) : []) as $index => $parameter) {
+                if (self::isDynamic($parameter)) {
+                    $paths[] = "buttons.{$buttonIndex}.parameters.{$index}.value";
+                }
+            }
+        }
+
+        if ($paths === []) {
+            return [];
+        }
+
+        $known = \Illuminate\Validation\Rule::in(\App\Services\TemplateDynamicFields::knownIds($this->organizationId()));
+
+        // in وحدها ترفض المصفوفة أيضاً (بلا قاعدة array).
+        return array_fill_keys($paths, ['required', $known]);
+    }
+
+    /**
+     * الترويسة والمتن يحملان selection، والأزرار تحمل النوع في type بلا
+     * selection (CampaignForm). القراءة نفسها في TemplateTrait.
+     */
+    private static function isDynamic(mixed $parameter): bool
+    {
+        return is_array($parameter) && ($parameter['selection'] ?? $parameter['type'] ?? null) === 'dynamic';
     }
 
     /** مُدخل الـ carousel مع ملفاته المرفوعة. */
@@ -156,6 +243,12 @@ class StoreCampaign extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            if ($this->targetsSelectedContacts()) {
+                $this->validateSelectedContacts($validator);
+
+                return;
+            }
+
             if ($validator->errors()->has('contacts') || !$this->filled('contacts')) {
                 return;
             }
@@ -200,8 +293,131 @@ class StoreCampaign extends FormRequest
                         ? __('There are no contacts to send this campaign to.')
                         : $this->emptyGroupMessage($organizationId, $groupId, $channel)
                 );
+
+                return;
             }
+
+            $this->validateMonthlyMessages(
+                $validator,
+                'contacts',
+                $organizationId,
+                $channel,
+                fn () => CampaignAudienceService::count($organizationId, $groupId, $channel)
+            );
         });
+    }
+
+    /**
+     * حملةٌ أكبر من المتبقّي من رسائل الشهر تُرفض وهي تُنشأ، برسالة تقول العدد
+     * (CampaignMessageLimit). موعدٌ في شهر قادم يُقاس بحدّ الشهر كاملاً.
+     */
+    private function validateMonthlyMessages($validator, string $key, int $organizationId, string $channel, \Closure $recipients): void
+    {
+        // خطأٌ آخر أولاً: لا عدّ رسائل لطلبٍ سيُرفض على أيّ حال.
+        if ($validator->errors()->isNotEmpty()) {
+            return;
+        }
+
+        $refusal = \App\Services\Subscription\CampaignMessageLimit::creationRefusal(
+            $organizationId,
+            $channel,
+            $recipients,
+            $this->scheduledAt($organizationId)
+        );
+
+        if ($refusal !== null) {
+            $validator->errors()->add($key, $refusal);
+        }
+    }
+
+    /** موعد الإرسال بتوقيت UTC كما يحسبه CampaignService::store، أو null = الآن. */
+    private function scheduledAt(int $organizationId): ?\Carbon\CarbonInterface
+    {
+        if ($this->boolean('skip_schedule') || !$this->filled('time')) {
+            return null;
+        }
+
+        try {
+            return \Carbon\Carbon::parse((string) $this->input('time'), \App\Support\OrganizationTimezone::for($organizationId))->utc();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * المختارون: من المنشأة نفسها، ويصل الحملةَ واحدٌ منهم على الأقلّ — بالسؤال
+     * نفسه الذي يسأله المُرسِل.
+     */
+    private function validateSelectedContacts($validator): void
+    {
+        foreach (array_keys($validator->errors()->messages()) as $key) {
+            if ($key === 'contact_uuids' || str_starts_with($key, 'contact_uuids.')) {
+                return;
+            }
+        }
+
+        $organizationId = $this->organizationId();
+
+        if ($organizationId <= 0) {
+            return;
+        }
+
+        $contactIds = CampaignAudienceService::contactIdsForUuids($organizationId, (array) $this->input('contact_uuids'));
+
+        if ($contactIds === []) {
+            $validator->errors()->add('contact_uuids', __('The selected contacts are no longer available.'));
+
+            return;
+        }
+
+        $channel = $this->campaignChannel();
+
+        if (!CampaignAudienceService::isEmpty($organizationId, null, $channel, $contactIds)) {
+            $this->validateMonthlyMessages(
+                $validator,
+                'contact_uuids',
+                $organizationId,
+                $channel,
+                fn () => CampaignAudienceService::count($organizationId, null, $channel, $contactIds)
+            );
+
+            return;
+        }
+
+        if ($channel === \App\Services\Messaging\Channel::EMAIL) {
+            $validator->errors()->add('contact_uuids', __('None of these contacts has an email address.'));
+
+            return;
+        }
+
+        $exclusions = CampaignAudienceService::exclusions($organizationId, 0, $channel, $contactIds);
+
+        $validator->errors()->add(
+            'contact_uuids',
+            __('None of the selected contacts can receive this campaign') . $this->exclusionReasons($exclusions)
+        );
+    }
+
+    /** وضع «جهات اتصال محددة»؟ بلا audience = مجموعة كما كان. */
+    protected function targetsSelectedContacts(): bool
+    {
+        return $this->input('audience') === Campaign::AUDIENCE_CONTACTS;
+    }
+
+    public static function maxSelectedContacts(): int
+    {
+        return max(1, (int) config('campaigns.max_selected_contacts', 5000));
+    }
+
+    /** @param array{members: int, opted_out: int, other_channel: int} $exclusions */
+    private function exclusionReasons(array $exclusions): string
+    {
+        $reasons = array_filter([
+            $exclusions['opted_out'] > 0 ? __('Opted out of marketing: :count', ['count' => $exclusions['opted_out']]) : null,
+            $exclusions['other_channel'] > 0 ? __('On another channel: :count', ['count' => $exclusions['other_channel']]) : null,
+        ]);
+
+        return $reasons === [] ? '' : ' — ' . implode(' · ', $reasons);
     }
 
     /**
@@ -216,13 +432,7 @@ class StoreCampaign extends FormRequest
             return __('The selected group has no contacts to send to.');
         }
 
-        $reasons = array_filter([
-            $exclusions['opted_out'] > 0 ? __('Opted out of marketing: :count', ['count' => $exclusions['opted_out']]) : null,
-            $exclusions['other_channel'] > 0 ? __('On another channel: :count', ['count' => $exclusions['other_channel']]) : null,
-        ]);
-
-        return __('No contact in this group can receive this campaign')
-            . ($reasons === [] ? '' : ' — ' . implode(' · ', $reasons));
+        return __('No contact in this group can receive this campaign') . $this->exclusionReasons($exclusions);
     }
 
     /** القناة المطلوبة؛ بلا قناة = واتساب (الويب القديم وتطبيق الجوال). */
@@ -277,6 +487,31 @@ class StoreCampaign extends FormRequest
      * منشأة الحملة. الويب يقرؤها من الجلسة، وتطبيق الجوال يتجاوزها
      * (MobileStoreCampaign) لأن مسارات الـ API بلا جلسة.
      */
+    /**
+     * فهرس زرّ «طلب الموقع» في قالب الحملة، أو null إن لم يكن فيه.
+     *
+     * بحسب أزرار القالب كما عند Meta — وهو ترتيب أزرار النموذج نفسه، فالنموذج
+     * يبنيها منها.
+     */
+    private function locationButtonIndex(): ?int
+    {
+        $uuid = $this->input('template');
+        $organizationId = $this->organizationId();
+
+        if (!is_string($uuid) || $uuid === '' || $organizationId <= 0) {
+            return null;
+        }
+
+        $template = \App\Models\Template::where('uuid', $uuid)
+            ->where('organization_id', $organizationId)
+            ->whereNotNull('location_request')
+            ->first(['metadata', 'location_request']);
+
+        $config = $template ? \App\Services\LocationRequest\TemplateLocationButton::decode($template->location_request) : null;
+
+        return $config ? \App\Services\LocationRequest\TemplateLocationButton::buttonIndex($template->metadata, $config['text']) : null;
+    }
+
     protected function organizationId(): int
     {
         return (int) session()->get('current_organization');
@@ -301,6 +536,10 @@ class StoreCampaign extends FormRequest
             'name.required' => __('The name field is required.'),
             'template.required' => __('The template field is required.'),
             'contacts.required' => __('The contacts field is required.'),
+            'audience.in' => __('Choose who receives the campaign.'),
+            'contact_uuids.required' => __('Select at least one contact.'),
+            'contact_uuids.array' => __('Select at least one contact.'),
+            'contact_uuids.max' => __('You can select up to :max contacts. Send to a group for a larger audience.', ['max' => self::maxSelectedContacts()]),
             // رسائل مترجَمة لا نصوصاً إنجليزية ثابتة: العميلة رأت
             // «This field is required.» وسط واجهة عربية ففهمتها «الصورة غير
             // موجودة». والرسالة الآن تُسمّي المطلوب وتقول كيف يُنفَّذ.
@@ -313,6 +552,12 @@ class StoreCampaign extends FormRequest
             'buttons.*.parameters.*.value.required' => __('This field is required.'),
             'buttons.*.parameters.*.value.max' => __('The value must not exceed :max characters.'),
             'buttons.*.parameters.*.value.url' => __('This value is not a valid url'),
+            'header.parameters.*.value.in' => __('The selected contact field is no longer available.'),
+            'body.parameters.*.value.in' => __('The selected contact field is no longer available.'),
+            'buttons.*.parameters.*.value.in' => __('The selected contact field is no longer available.'),
+            // متغيّر ديناميكي بلا اختيار بعد الموضع الأول (الأول له رسالته أعلاه).
+            'header.parameters.*.value.required' => __('This field is required.'),
+            'body.parameters.*.value.required' => __('This field is required.'),
             // Add other custom messages as needed
         ];
     }

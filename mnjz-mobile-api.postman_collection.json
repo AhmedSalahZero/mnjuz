@@ -99,6 +99,20 @@
       "key": "invite_id",
       "value": "",
       "description": "filled by team/invite"
+    },
+    {
+      "key": "recipient_uuid",
+      "value": "",
+      "description": "first selectable contact, filled by campaigns/recipients"
+    },
+    {
+      "key": "selected_campaign_uuid",
+      "value": "",
+      "description": "filled by campaigns/create to specific contacts"
+    },
+    {
+      "key": "channel_template_uuid",
+      "value": ""
     }
   ],
   "item": [
@@ -898,7 +912,7 @@
                 "general"
               ]
             },
-            "description": "**Who**: everyone\n\nReturns the settings plus every dropdown list the screen needs, so no extra call is required: `timezones`, `sounds`, `contact_groups` (options for `campaigns.failed_campaign_group`) and `auth_templates` (APPROVED templates only).\n\n`timezones` and `sounds` are `{value, label}` objects, not plain strings. `notifications.tone` is one of `sounds[].value` — a file path such as `/sounds/message-pop-alert.mp3`.\n\n`auth_template` is the current selection or null. It carries `components` — the template structure as Meta stores it (HEADER / BODY / FOOTER / BUTTONS) — so you can draw the preview from this one call. It is always an array, `[]` when the structure is missing. `parameters` are the saved variables, null when they belong to a different template.\n\nOnly the SELECTED template carries `components`; `auth_templates` stays light. You need `GET /list-templates` only to preview a template the user switched to but has not saved yet."
+            "description": "**Who**: everyone\n\nReturns the settings plus every dropdown list the screen needs, so no extra call is required: `timezones`, `sounds`, `contact_groups` (options for `campaigns.failed_campaign_group`) and `auth_templates` (APPROVED templates only).\n\n`timezones` and `sounds` are `{value, label}` objects, not plain strings. `notifications.tone` is one of `sounds[].value` — a file path such as `/sounds/message-pop-alert.mp3`.\n\n`auth_template` is the current selection or null. It carries `components` — the template structure as Meta stores it (HEADER / BODY / FOOTER / BUTTONS) — so you can draw the preview from this one call. It is always an array, `[]` when the structure is missing. `parameters` are the saved variables, null when they belong to a different template.\n\nOnly the SELECTED template carries `components`; `auth_templates` stays light. You need `GET /list-templates` only to preview a template the user switched to but has not saved yet.\n\n`campaigns.send_pause_minutes` is the wait in minutes between every `send_pause_group_size` (10) contacts of a campaign; `0` (the default) sends without waiting. `send_pause_group_size` and `send_pause_max_minutes` (60) are read-only: use them for the field label and its upper limit."
           },
           "response": []
         },
@@ -932,10 +946,10 @@
                 "general"
               ]
             },
-            "description": "**Who**: owner, manager — an agent gets 403\n\nEvery field is optional and updates are partial, inside sections too: sending only `notifications.tone` leaves `volume` untouched.\n\n`auth_template` is the uuid of the template used by `send-auth-template`. It must be one of `auth_templates` from the GET (APPROVED only) — anything else returns 400. Send `null` to clear it.\n\n`auth_template_parameters.template` must equal `auth_template`, otherwise 400: the sender ignores mismatched variables.\n\nOrganization name, address and map coordinates are web-only — they sync with the billing platform.",
+            "description": "**Who**: owner, manager — an agent gets 403\n\nEvery field is optional and updates are partial, inside sections too: sending only `notifications.tone` leaves `volume` untouched.\n\n`auth_template` is the uuid of the template used by `send-auth-template`. It must be one of `auth_templates` from the GET (APPROVED only) — anything else returns 400. Send `null` to clear it.\n\n`auth_template_parameters.template` must equal `auth_template`, otherwise 400: the sender ignores mismatched variables.\n\n`campaigns.send_pause_minutes` takes an integer from 0 to 60, otherwise 400 with `errors[\"campaigns.send_pause_minutes\"]`. `send_pause_group_size` and `send_pause_max_minutes` are read-only and ignored when sent.\n\nOrganization name, address and map coordinates are web-only — they sync with the billing platform.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"timezone\": \"Asia/Riyadh\",\n  \"notifications\": {\n    \"enable_sound\": true,\n    \"tone\": \"/sounds/message-pop-alert.mp3\",\n    \"volume\": 0.5\n  },\n  \"campaigns\": {\n    \"enable_resend\": true,\n    \"resend_intervals\": [\n      5,\n      30\n    ]\n  },\n  \"support\": {\n    \"ticket_form_url\": \"https://support.example.com/new\"\n  },\n  \"auth_template\": \"{{template_uuid}}\"\n}",
+              "raw": "{\n  \"timezone\": \"Asia/Riyadh\",\n  \"notifications\": {\n    \"enable_sound\": true,\n    \"tone\": \"/sounds/message-pop-alert.mp3\",\n    \"volume\": 0.5\n  },\n  \"campaigns\": {\n    \"enable_resend\": true,\n    \"resend_intervals\": [\n      5,\n      30\n    ],\n    \"send_pause_minutes\": 2\n  },\n  \"support\": {\n    \"ticket_form_url\": \"https://support.example.com/new\"\n  },\n  \"auth_template\": \"{{template_uuid}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1019,6 +1033,79 @@
           "response": []
         },
         {
+          "name": "get busy notice",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/settings/busy-notice",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "settings",
+                "busy-notice"
+              ]
+            },
+            "description": "**Who**: everyone\n\n**Plan**: none\n\nThe «all employees busy» message: sent when a customer starts talking (a new conversation, a reopened one, or an open one after more than 60 minutes of silence) and every online employee already has `max_open` active conversations or more, or nobody is online. Off by default. Same setting as the Ticket settings card on the web.\n\n- an active conversation is open, assigned to the employee, and the customer wrote in it during the last `window_minutes` minutes\n- only assigned conversations count: replying without assigning does not\n- `message` is what the merchant saved and may be empty; the customer then gets `default_message`\n- it only works while ticketing is on: check `ticketing_active`\n\nIn the conversation the message arrives like any outbound message (`NewChatEvent`, sync v1/v2) with `user: null`."
+          },
+          "response": []
+        },
+        {
+          "name": "update busy notice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/settings/busy-notice",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "settings",
+                "busy-notice"
+              ]
+            },
+            "description": "**Who**: owner, manager — an agent gets 403\n\n**Plan**: none\n\nEvery field is optional and only what you send is saved:\n- `active`: boolean (`\"true\"`/`\"false\"` also accepted from multipart; `null` is refused with 400)\n- `message`: string or null, max 4096 characters; empty means the default text. Contact fields such as `{first_name}` work\n- `max_open`: integer from 1 to 50\n\nInvalid values return 400 with `errors`. The response has the same shape as the read.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": true,\n  \"message\": \"Hi {first_name}, all our employees are busy right now. We will get back to you soon.\",\n  \"max_open\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
           "name": "get message placeholders",
           "request": {
             "method": "GET",
@@ -1046,6 +1133,52 @@
             },
             "description": "**Who**: everyone\n\nThe variables a user can insert into a message — the \"Select variable\" dialog in the web app. Needed by two screens: the out-of-hours message and the canned reply text.\n\nShow `label` as a button, insert `value` at the cursor. Do not substitute anything in the app — the server replaces the tokens when the message is sent.\n\nHalf the list is per-organization (custom contact fields), so it cannot be hardcoded in the app."
           }
+        },
+        {
+          "name": "plan usage",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/settings/usage",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "settings",
+                "usage"
+              ]
+            },
+            "description": "**Who**: owner · manager\n\nاستهلاك الباقة: الرسائل والحملات في شهر الاشتراك الحالي (من تاريخ الدفع)، وجهات الاتصال والفريق والردود الآلية إجمالاً."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,403]', () => pm.expect([200,403]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1162,10 +1295,53 @@
                 "basic"
               ]
             },
-            "description": "**Who**: owner, manager — an agent gets 403\n\n**Required**: all five fields\n\n`match_criteria`: `exact match` or `contains`\n\n`response_type`: **`text` only in this version** — image and audio need a file upload and are not exposed yet.",
+            "description": "**Who**: owner, manager — an agent gets 403\n\n**Required**: all five fields\n\n`match_criteria`: `exact match` or `contains`\n\n`response_type`: `text` or `location_request` — image and audio need a file upload and are not exposed yet.\n\n`location_request` sends the customer a WhatsApp message with a **Send location** button; `response` is that message (variables allowed, **max 1024** characters; `text` allows 4096).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Invoices\",\n  \"trigger\": \"invoice\",\n  \"match_criteria\": \"contains\",\n  \"response_type\": \"text\",\n  \"response\": \"You can find your invoice in your account on our website.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "store canned reply — location request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/automation/basic",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "automation",
+                "basic"
+              ]
+            },
+            "description": "**Who**: owner, manager\n\nA canned reply that asks the customer for their location. `response` is the message shown above WhatsApp's **Send location** button — max 1024 characters. Stored exactly like a web-created location request reply.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Delivery location\",\n  \"trigger\": \"location\",\n  \"match_criteria\": \"contains\",\n  \"response_type\": \"location_request\",\n  \"response\": \"Please share your location so we can deliver your order, {first_name}.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1254,7 +1430,7 @@
     },
     {
       "name": "campaigns",
-      "description": "الحملات — **لكل الأدوار** زي الويب (owner, manager, agent).\n\nالتسلسل: options → template skeleton → create (مجدولة بعد 7 أيام) → list → show → logs → resend-failed → media-history → delete.\n\n**محتاج**: قالب معتمد (APPROVED) وجهة اتصال واحدة على الأقل في المنشأة.\n\nالأمثلة اليدوية (رفع ملف، إرسال فوري) بيتخطّاها الـ runner إلا لو `run_manual_examples = true`.",
+      "description": "الحملات — **لكل الأدوار** زي الويب (owner, manager, agent).\n\nالتسلسل: options → template skeleton → recipients → select all → create to specific contacts → delete it → create (مجدولة بعد 7 أيام) → list → show → logs → resend-failed → media-history → delete.\n\n**محتاج**: قالب معتمد (APPROVED) وجهة اتصال واحدة على الأقل في المنشأة.\n\nالأمثلة اليدوية (رفع ملف، إرسال فوري) بيتخطّاها الـ runner إلا لو `run_manual_examples = true`.",
       "item": [
         {
           "name": "campaign form options",
@@ -1342,7 +1518,7 @@
                 "{{template_uuid}}"
               ]
             },
-            "description": "**Who**: everyone\n\nنفس اللي بيبنيه فورم الويب. التطبيق يملا `value` في كل معامل ويبعت `header` و`body` و`footer` و`buttons` زي ما هي في create.\n\n- `selection` في body/header: `static` (نص) أو `dynamic` (قيمة من `dynamic_values` زي `first name`).\n- ترويسة الوسائط: `selection` = `upload` (ملف) أو `history` (uuid من media-history) أو `default` (رابط)."
+            "description": "**Who**: everyone\n\nنفس اللي بيبنيه فورم الويب. التطبيق يملا `value` في كل معامل ويبعت `header` و`body` و`footer` و`buttons` زي ما هي في create.\n\n- `selection` في body/header: `static` (نص) أو `dynamic` (`id` من `dynamic_fields` زي `first name`، أو حقل جهة اتصال أضافته المنشأة زي `field:عدد الطلبات`).\n- ترويسة الوسائط: `selection` = `upload` (ملف) أو `history` (uuid من media-history) أو `default` (رابط).\n- `buttons[].location_request = true`: the template's **Share location** button. Don't ask for a payload — show \"Sent automatically\"; the server sets it at send time and sends the location request when the customer taps."
           },
           "response": [],
           "event": [
@@ -1371,6 +1547,285 @@
                   "});",
                   "pm.test('skeleton has header/body/footer/buttons', () => pm.expect(body.data.parameters).to.include.keys('header', 'body', 'footer', 'buttons'));",
                   "pm.collectionVariables.set('campaign_parameters', JSON.stringify(body.data.parameters));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "search recipients (specific contacts)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/recipients?search=&page=1&per_page=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns",
+                "recipients"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": ""
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "per_page",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "**Who**: everyone\n\nشاشة «جهات اتصال محددة»: جهات المنشأة على قناة الحملة (واتساب افتراضياً)، بحث بالاسم أو الجوال أو البريد أو **اسم المجموعة**. `selectable: false` = لا تصله الحملة (اعرضه معطّلاً)، والرقم مخفيّ للموظّف حين يُخفيه المالك."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});",
+                  "pm.test('items and pagination', () => {",
+                  "    pm.expect(body.data.items).to.be.an('array');",
+                  "    pm.expect(body.data.pagination).to.have.property('total');",
+                  "});",
+                  "const first = (body.data.items || []).find(c => c.selectable);",
+                  "pm.collectionVariables.set('recipient_uuid', first ? first.uuid : '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "select all recipients",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/recipients/ids?search=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns",
+                "recipients",
+                "ids"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "**Who**: everyone\n\nزرّ «تحديد كل النتائج»: كل من يصلهم الإرسال ويطابقون `search` نفسه، حتى `limit` (= `max_selected_contacts`). `truncated: true` = النتائج أكثر من الحدّ."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});",
+                  "pm.test('contacts, total, truncated, limit', () => {",
+                  "    pm.expect(body.data.contacts).to.be.an('array');",
+                  "    pm.expect(body.data.total).to.be.a('number');",
+                  "    pm.expect(body.data.truncated).to.be.a('boolean');",
+                  "    pm.expect(body.data.limit).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "create campaign to specific contacts (scheduled)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns"
+              ]
+            },
+            "description": "**Who**: everyone · subscription must be active · `campaign_limit`\n\n`audience: contacts` و`contact_uuids` (مصفوفة في JSON؛ وفي multipart **نصّ JSON واحد**). مجدولة بعد 7 أيام فلا تُرسل شيئاً، والطلب التالي يحذفها.",
+            "body": {
+              "mode": "raw",
+              "raw": "{{selected_campaign_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('template_uuid') || !pm.collectionVariables.get('recipient_uuid')) {",
+                  "    console.log('skipped: no approved template or no selectable contact');",
+                  "    pm.execution.skipRequest();",
+                  "}",
+                  "const p = JSON.parse(pm.collectionVariables.get('campaign_parameters') || '{}');",
+                  "const header = p.header || { format: null, parameters: [] };",
+                  "if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(header.format)) {",
+                  "    const example = (header.parameters[0] || {}).example_url;",
+                  "    header.parameters = [{ type: header.format, selection: 'default', value: example }];",
+                  "}",
+                  "const buttons = (p.buttons || []).map(b => ({",
+                  "    ...b,",
+                  "    parameters: (b.parameters || []).map(param => ({ ...param, value: param.value ?? (b.type === 'QUICK_REPLY' ? (b.text || 'OK').slice(0, 25) : param.value) })),",
+                  "}));",
+                  "const now = pm.collectionVariables.get('org_now') || new Date().toISOString().slice(0, 16).replace('T', ' ');",
+                  "const at = new Date(now.replace(' ', 'T') + ':00Z');",
+                  "at.setUTCDate(at.getUTCDate() + 7);",
+                  "pm.variables.set('selected_campaign_body', JSON.stringify({",
+                  "    name: 'Postman specific contacts ' + Date.now(),",
+                  "    template: pm.collectionVariables.get('template_uuid'),",
+                  "    audience: 'contacts',",
+                  "    contact_uuids: [pm.collectionVariables.get('recipient_uuid')],",
+                  "    skip_schedule: false,",
+                  "    time: at.toISOString().slice(0, 16).replace('T', ' '),",
+                  "    header: header,",
+                  "    body: { text: (p.body || {}).text, parameters: (p.body || {}).parameters || [] },",
+                  "    footer: p.footer || { text: null },",
+                  "    buttons: buttons,",
+                  "}));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});",
+                  "pm.test('audience is contacts with its count', () => {",
+                  "    pm.expect(body.data.audience.type).to.eql('contacts');",
+                  "    pm.expect(body.data.audience.contacts_count).to.eql(1);",
+                  "});",
+                  "pm.collectionVariables.set('selected_campaign_uuid', (body.data || {}).uuid || '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "delete campaign to specific contacts",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/{{selected_campaign_uuid}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns",
+                "{{selected_campaign_uuid}}"
+              ]
+            },
+            "description": "**Who**: everyone\n\nينظّف الحملة اللي اتعملت في الطلب السابق."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('selected_campaign_uuid')) {",
+                  "    console.log('skipped: no specific-contacts campaign was created');",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "pm.collectionVariables.unset('selected_campaign_uuid');"
                 ]
               }
             }
@@ -1973,6 +2428,490 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "campaign form options — telegram counts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/options?channel=telegram",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns",
+                "options"
+              ],
+              "query": [
+                {
+                  "key": "channel",
+                  "value": "telegram"
+                }
+              ]
+            },
+            "description": "**Who**: everyone\n\nأعداد الجمهور على قناة الحملة (`whatsapp` | `telegram` | `email`)، ومنتقي القنوات `campaign_channels`، و`limits` الشهري (`period`، `resets_at`)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "create telegram campaign (now)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns"
+              ]
+            },
+            "description": "**Who**: everyone · active subscription\n\nحملة تيليجرام: `message_text` (4096 حرفاً، أو 1024 مع مرفق `message_media` بـ multipart) أو `channel_template`. لا `template`. أكبر من المتبقّي من رسائل الشهر ⇒ `400` على `contacts`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"عرض تيليجرام\",\n    \"channel\": \"telegram\",\n    \"message_text\": \"عرض اليوم يا {first_name}\",\n    \"contacts\": \"all\",\n    \"skip_schedule\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,400]', () => pm.expect([200,400]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "create email campaign (now)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "campaigns"
+              ]
+            },
+            "description": "**Who**: everyone · active subscription\n\nحملة بريد: `subject` + `message_text` أو `channel_template`. بلا مرفقات. تحتاج بريد SMTP مربوطاً (`400` على `channel` بغيره).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"نشرة العيد\",\n    \"channel\": \"email\",\n    \"subject\": \"عرض العيد يا {first_name}\",\n    \"message_text\": \"أهلاً {first_name}، خصم 20% اليوم.\",\n    \"contacts\": \"all\",\n    \"skip_schedule\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,400]', () => pm.expect([200,400]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "channel templates — telegram",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/channel-templates/telegram",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "channel-templates",
+                "telegram"
+              ]
+            },
+            "description": "**Who**: everyone\n\nالقوالب المحفوظة لتيليجرام وقواعد رسالتها (`rules`). للبريد: `/channel-templates/email`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200]', () => pm.expect([200]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "show telegram template",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/channel-templates/telegram/{{channel_template_uuid}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "channel-templates",
+                "telegram",
+                "{{channel_template_uuid}}"
+              ]
+            },
+            "description": "**Who**: everyone\n\nالقالب للتعديل. `design` عناصر قالب البريد (`/channel-templates/email/{uuid}`)، و`null` لتيليجرام. قالب منشأة أخرى أو محذوف: `404`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,404]', () => pm.expect([200,404]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "create telegram template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/channel-templates/telegram",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "channel-templates",
+                "telegram"
+              ]
+            },
+            "description": "**Who**: everyone · active subscription\n\nمرفق اختياري `media` بـ multipart. الاسم فريد في المنشأة والقناة.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"ترحيب\",\n    \"body\": \"أهلاً {first_name}، نورتنا\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,400]', () => pm.expect([200,400]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "update telegram template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/channel-templates/telegram/{{channel_template_uuid}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "channel-templates",
+                "telegram",
+                "{{channel_template_uuid}}"
+              ]
+            },
+            "description": "**Who**: everyone · active subscription\n\nPOST لا PUT (multipart). `remove_media: true` يحذف المرفق.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"ترحيب\",\n    \"body\": \"أهلاً {first_name}\",\n    \"remove_media\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,400,404]', () => pm.expect([200,400,404]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "delete telegram template",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/channel-templates/telegram/{{channel_template_uuid}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "channel-templates",
+                "telegram",
+                "{{channel_template_uuid}}"
+              ]
+            },
+            "description": "**Who**: everyone · active subscription\n\nالحملات التي أُنشئت منه تبقى برسالتها."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,404]', () => pm.expect([200,404]).to.include(pm.response.code));",
+                  "const body = pm.response.json();",
+                  "pm.test('mobile envelope (statusCode, success, message)', () => {",
+                  "    pm.expect(body).to.have.property('success');",
+                  "    pm.expect(body).to.have.property('message');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[manual] upload email image",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{lang}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/channel-templates/email/images",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "channel-templates",
+                "email",
+                "images"
+              ]
+            },
+            "description": "**Who**: everyone · active subscription\n\nصورة لعنصر في قالب البريد: JPG أو PNG حتى 5MB.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "image",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is one of [200,400]', () => pm.expect([200,400]).to.include(pm.response.code));",
                   "const body = pm.response.json();",
                   "pm.test('mobile envelope (statusCode, success, message)', () => {",
                   "    pm.expect(body).to.have.property('success');",

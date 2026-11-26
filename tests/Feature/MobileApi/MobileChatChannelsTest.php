@@ -372,6 +372,121 @@ class MobileChatChannelsTest extends MobileChannelsTestCase
         $this->assertArrayNotHasKey(Channel::EMAIL, $channels->all());
     }
 
+    // ------------------------------------------------- شكل الردود على تيليجرام
+
+    /** ردّ نصّ لقناة غير واتساب: يُرسل فوراً، فلا queued ولا phone. */
+    public function test_a_telegram_text_returns_the_channel_and_the_message_id(): void
+    {
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 318]], 200)]);
+        $account = $this->telegramAccount();
+        $contact = $this->channelContact(Channel::TELEGRAM, ['channel_account_id' => $account->id]);
+
+        $response = $this->postJson('/api/v1/send-msg', ['contact_uuid' => $contact->uuid, 'type' => 'text', 'message' => 'أهلاً'])
+            ->assertOk()
+            ->assertJsonPath('statusCode', 200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message', null);
+
+        $data = $response->json('data');
+        $this->assertSame(['contact_id', 'contact_uuid', 'channel', 'message_id'], array_keys($data));
+        $this->assertSame($contact->id, $data['contact_id']);
+        $this->assertSame((string) $contact->uuid, $data['contact_uuid']);
+        $this->assertSame('telegram', $data['channel']);
+        $this->assertStringStartsWith('tg:', $data['message_id']);
+    }
+
+    /** ردّ الملف بنفس مفاتيح واتساب، والرقم null لجهة بلا رقم. */
+    public function test_a_telegram_file_returns_the_same_keys_with_no_phone(): void
+    {
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 319]], 200)]);
+        $account = $this->telegramAccount();
+        $contact = $this->channelContact(Channel::TELEGRAM, ['channel_account_id' => $account->id]);
+
+        $data = $this->post('/api/v1/send-msg', [
+            'contact_uuid' => $contact->uuid,
+            'file' => UploadedFile::fake()->create('invoice-1042.pdf', 20, 'application/pdf'),
+            'caption' => 'فاتورة الطلب',
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->json('data');
+
+        $this->assertSame(['queued', 'files', 'contact_id', 'contact_uuid', 'phone'], array_keys($data));
+        $this->assertTrue($data['queued']);
+        $this->assertSame(1, $data['files']);
+        $this->assertNull($data['phone']);
+    }
+
+    /** آخر قطعة لقناة غير واتساب: queued=false ومعه channel، بلا phone. */
+    public function test_the_last_telegram_chunk_returns_the_channel(): void
+    {
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 320]], 200)]);
+        $account = $this->telegramAccount();
+        $contact = $this->channelContact(Channel::TELEGRAM, ['channel_account_id' => $account->id]);
+
+        $send = fn (int $index) => $this->post('/api/v1/chats/upload/chunk', [
+            'contact_uuid' => $contact->uuid,
+            'upload_id' => 'up-tg-1',
+            'index' => $index,
+            'total' => 2,
+            'chunk' => UploadedFile::fake()->createWithContent('part' . $index, '%PDF-1.4 part ' . $index),
+            'file_name' => 'catalog.pdf',
+        ], ['Accept' => 'application/json']);
+
+        $send(0)->assertOk()->assertJsonPath('data', ['completed' => false, 'received' => 1, 'total' => 2]);
+
+        $data = $send(1)->assertOk()->json('data');
+        $this->assertSame(['completed', 'queued', 'received', 'total', 'contact_id', 'contact_uuid', 'channel'], array_keys($data));
+        $this->assertTrue($data['completed']);
+        $this->assertFalse($data['queued']);
+        $this->assertSame('telegram', $data['channel']);
+    }
+
+    public function test_a_telegram_location_returns_the_message_id(): void
+    {
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 321]], 200)]);
+        $account = $this->telegramAccount();
+        $contact = $this->channelContact(Channel::TELEGRAM, ['channel_account_id' => $account->id]);
+
+        $response = $this->postJson('/api/v1/send-location', [
+            'uuid' => $contact->uuid,
+            'latitude' => 24.7136,
+            'longitude' => 46.6753,
+            'name' => 'المكتب',
+        ])->assertOk()->assertJsonPath('success', true);
+
+        $this->assertStringStartsWith('tg:', $response->json('data.messages.0.id'));
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/sendLocation'));
+        $this->assertTrue(Chat::where('contact_id', $contact->id)->where('type', 'outbound')->where('metadata', 'like', '%"type":"location"%')->exists());
+    }
+
+    // ------------------------------------------------------- علامة الحملات
+
+    /**
+     * capabilities.campaigns = ما يقبله الخادم لحملة جديدة. كانت true لماسنجر
+     * وإنستغرام وتيك توك والخادم يرفض حملاتها الجديدة.
+     */
+    public function test_the_campaigns_capability_matches_what_the_server_accepts(): void
+    {
+        $catalog = collect($this->getJson('/api/v1/channels')->assertOk()->json('data.channels'))->keyBy('channel');
+        $cards = collect($this->getJson('/api/v1/settings/channels')->assertOk()->json('data.channels'))->keyBy('channel');
+
+        foreach (Channel::all() as $channel) {
+            $accepted = in_array($channel, \App\Services\Messaging\CampaignChannels::creatable(), true);
+
+            $this->assertSame($accepted, $catalog[$channel]['capabilities']['campaigns'], $channel);
+
+            if ($cards->has($channel)) {
+                $this->assertSame($accepted, $cards[$channel]['capabilities']['campaigns'], $channel);
+            }
+        }
+
+        $this->assertFalse($catalog[Channel::MESSENGER]['capabilities']['campaigns']);
+        $this->assertFalse($catalog[Channel::INSTAGRAM]['capabilities']['campaigns']);
+        $this->assertFalse($catalog[Channel::TIKTOK]['capabilities']['campaigns']);
+        $this->assertTrue($catalog[Channel::TELEGRAM]['capabilities']['campaigns']);
+    }
+
     // ------------------------------------------------------------- أدوات
 
     private function visitorContact(): Contact

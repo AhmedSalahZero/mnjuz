@@ -94,8 +94,8 @@ const node = useNode()
 
 const isActive = computed(() => props.data?.is_active !== false)
 
-// الاسم ثابت: الإجراء لم يعد يخصّ مجموعة بعينها.
-const actionName = computed(() => trans('Remove from all groups'))
+// الاسم ثابت: الإجراء لم يعد يخصّ مجموعة بعينها. نفس اسم عنصر القائمة في View.vue.
+const actionName = computed(() => trans('Opt out of marketing and leave all groups'))
 
 // تعديل data يكفي للحفظ: main-canvas يراقب العقد ويستدعي saveNodesAndEdges.
 const toggleActive = () => {

@@ -15,6 +15,9 @@ class Subscription extends Model {
     protected $guarded = [];
     public $timestamps = true;
 
+    /** حسابٌ داخلي لحدود الشهر (PlanUsage::carryOver)، لا يُرسل مع الاشتراك إلى الصفحات. */
+    protected $hidden = ['carried_usage'];
+
     /** الاشتراك يُقرأ مرّة لكل طلب (SubscriptionService::subscriptionWithPlan): الكتابة تُسقط تلك النسخة. */
     protected static function booted(): void
     {
@@ -40,6 +43,21 @@ class Subscription extends Model {
     public function getStartDateAttribute($value)
     {
         return DateTimeHelper::convertToOrganizationTimezone($value)->toDateTimeString();
+    }
+
+    /**
+     * انتهى الاشتراك؟ valid_until الخام (UTC) قبل اللحظة.
+     *
+     * لا الـ accessor: ذاك نصٌّ بتوقيت المنشأة، ومقارنته بـ now() (UTC)
+     * مقارنة نصّين، فبقي اشتراك الرياض سارياً ثلاث ساعات بعد نهايته. وبلا
+     * valid_until لا ينتهي، كما كان يقرؤه الـ accessor.
+     */
+    public function hasEnded(?\DateTimeInterface $at = null): bool
+    {
+        $validUntil = $this->attributes['valid_until'] ?? null;
+
+        return $validUntil !== null
+            && \Carbon\Carbon::parse($validUntil, 'UTC')->lessThan($at ?? now());
     }
 
     public function plan()

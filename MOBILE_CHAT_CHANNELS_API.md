@@ -14,6 +14,10 @@ Headers: Authorization: Bearer <token>
 - **خطأ:** `{ "statusCode": 4xx, "success": false, "message": "…" }` — بلا `data`. في `400` يأتي `errors: { "field": ["…"] }`.
 - `message` تصل بلغة التطبيق. اعرضها كما هي.
 - **أرسل `contact_uuid` لا `phone`** في كل الإرسال. `phone` يعمل كما كان للنسخ القديمة (WhatsApp فقط).
+- **استثناءات للغلاف:** خطأ التحقّق في المزامنة و`GET /contacts` يصل `{ "error": {…} }` بـ `400`؛ و`GET /contacts` نفسه بترقيم Laravel (`data`، `links`، `meta`) بلا `statusCode`؛ ورفض صلاحية المحادثة `403` بشكل `{ "success": false, "message": "Forbidden", "error": "…" }`.
+- **حدّ رسائل الشهر:** كل نقاط الإرسال تُرفض بـ `403` (`statusCode: 403`) حين تبلغ المنشأة حدّ رسائل شهرها. التفاصيل في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).
+
+> شكل الداتا لكل قناة بأمثلة حقيقية في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md)، وهو المرجع حين يختلف عن هذا الملف (صُحّح هذا الملف في ٢٤ نوفمبر).
 
 ---
 
@@ -38,7 +42,7 @@ Headers: Authorization: Bearer <token>
           "text_with_media": true, "multiple_attachments": false,
           "delivery_receipts": false, "read_receipts": false, "block_contact": false,
           "reactions": false, "reply_to": true, "campaigns": true,
-          "media_limits": { "image": 10485760, "video": 52428800, "audio": 52428800, "document": 52428800 }
+          "media_limits": { "image": 10485760, "video": 52428800, "audio": 52428800, "document": 52428800, "sticker": 524288 }
         }
       }
     ]
@@ -47,6 +51,8 @@ Headers: Authorization: Bearer <token>
 ```
 
 `channels` فيها القنوات الستّ دائماً: `whatsapp`، `telegram`، `messenger`، `instagram`، `tiktok`، `webchat`.
+
+`campaigns`: تُنشأ على القناة حملة جديدة الآن — `true` لواتساب وTelegram فقط.
 
 ---
 
@@ -152,7 +158,7 @@ Headers: Authorization: Bearer <token>
 }
 ```
 
-`webchat_visitor` لزائر المحادثة المباشرة فقط، وغير موجود لغيره.
+`webchat_visitor` كائن لزائر المحادثة المباشرة، و`null` لغيره.
 
 ---
 
@@ -175,12 +181,15 @@ Headers: Authorization: Bearer <token>
     "webchat_visitor": null,
     "chat_ticket": { "id": 2, "status": "open", "assigned_to": null, "is_latest": 1, "assigned_seen": 1 },
     "groups": [],
-    "categories": []
+    "categories": [],
+    "location": { "latitude": 24.7136, "longitude": 46.6753, "name": "المكتب", "address": "الرياض", "shared_at": "2026-11-18T11:06:40Z", "chat_id": 9120 }
   }
 }
 ```
 
 `chat_ticket` = **أحدث** تذكرة.
+
+`location` (جديد): آخر موقع شاركه العميل على واتساب، أو `null`. `name` و`address` قد تكونان `null` (نقطة بلا اسم)، و`shared_at` بتوقيت UTC. يصل كذلك في مزامنة المحادثات (`list-messages-from-uuid-to-end` و`-v2`) بجانب بيانات جهة الاتصال. اعرضه صفّاً «آخر موقع مُشارَك» يفتح الخرائط.
 
 ---
 
@@ -223,6 +232,8 @@ msg_uuid[]=…                    (اختياري، واحد لكل ملف)
   "data": { "queued": true, "files": 1, "contact_id": 1, "contact_uuid": "01d49d88-…", "phone": "+966551234567" } }
 ```
 
+المفاتيح نفسها على كل القنوات، و`phone` يصل `null` لجهة بلا رقم (Telegram مثلاً). `files` عدد ما أُرسل فعلاً.
+
 ---
 
 ### `POST /chats/upload/chunk` — ملف كبير على قطع (multipart)
@@ -244,6 +255,13 @@ contact_uuid=01d49d88-…   upload_id=up-7f3a   index=0   total=2   chunk=@part0
   "data": { "completed": true, "queued": true, "received": 2, "total": 2, "contact_id": 1, "contact_uuid": "01d49d88-…", "phone": "+966551234567" } }
 ```
 
+آخر قطعة لجهة على قناة غير WhatsApp — تُرسل فوراً، فلا `phone` ومعها `channel`:
+
+```json
+{ "message": "Message sent successfully",
+  "data": { "completed": true, "queued": false, "received": 2, "total": 2, "contact_id": 2, "contact_uuid": "53142841-…", "channel": "telegram" } }
+```
+
 قناة الجهة مفصولة ⇒ `403` عند **أول** قطعة.
 
 **`DELETE /chats/upload/chunk`** `{ "upload_id": "up-9b21" }` — إلغاء رفع لم يكتمل:
@@ -257,8 +275,10 @@ contact_uuid=01d49d88-…   upload_id=up-7f3a   index=0   total=2   chunk=@part0
 ### `GET /list-templates` — قوالب WhatsApp
 
 ```json
-{ "data": [ { "uuid": "8c570080-90c1-44f2-a2b2-0dab8164f8e0", "name": "order_update", "metadata": "{\"name\":\"order_update\",\"components\":[…]}", "updated_at": "16/11/2026 13:31" } ] }
+{ "data": [ { "uuid": "8c570080-90c1-44f2-a2b2-0dab8164f8e0", "name": "order_update", "metadata": "{\"name\":\"order_update\",\"components\":[…]}", "location_request": false, "updated_at": "16/11/2026 13:31" } ] }
 ```
+
+`location_request` (جديد): `true` = في القالب زرّ «مشاركة الموقع» (يظهر في `metadata` زرَّ `QUICK_REPLY` عادياً). ضغطه من العميل يُرسل له طلب الموقع تلقائياً، فلا يحتاج التطبيق أن يفعل شيئاً.
 
 اعرض زرّ القوالب فقط حين `capabilities.templates = true`.
 
@@ -320,7 +340,15 @@ contact_uuid=01d49d88-…   upload_id=up-7f3a   index=0   total=2   chunk=@part0
 { "uuid": "01d49d88-a6d9-41ea-a03c-de6c2925d5ba", "use_organization_location": true }
 ```
 
-أو موقع محدّد: `latitude`، `longitude`، `name`، `address` بدل `use_organization_location`. الردّ كـ `request-location`.
+أو موقع محدّد: `latitude`، `longitude`، `name`، `address` بدل `use_organization_location`.
+
+اقرأ `success` وحده من ردّ النجاح: على WhatsApp يصل ردّ Meta ومعه `data.chat`، وعلى Telegram:
+
+```json
+{ "success": true, "data": { "messages": [ { "id": "tg:7712345678:5512399:321" } ] } }
+```
+
+بلا `statusCode` في الحالتين.
 
 ---
 
@@ -674,7 +702,7 @@ contact_uuid=01d49d88-…   upload_id=up-7f3a   index=0   total=2   chunk=@part0
 | الحالة | المعنى |
 |---|---|
 | `400` | بيانات ناقصة أو خاطئة — `errors` بأسماء الحقول |
-| `403` | الدور لا يسمح، أو الميزة خارج الباقة، أو القناة مفصولة |
+| `403` | الدور لا يسمح، أو الميزة خارج الباقة، أو القناة مفصولة، أو بلغت المنشأة حدّ رسائل شهرها (نقاط الإرسال) |
 | `404` | غير موجود أو تابع لمنشأة أخرى |
 | `422` | مرفوض: نافذة مغلقة، ميزة لا تدعمها القناة، توكن مرفوض، قناة تُربط من الويب |
 | `429` | طلبات كثيرة (الربط والبريد) — حاول بعد قليل |

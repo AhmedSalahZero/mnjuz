@@ -9,6 +9,7 @@ use App\Models\ChatTicketLog;
 use App\Models\Organization;
 use App\Models\Team;
 use App\Services\AgentPerformanceService;
+use App\Services\Chat\AgentsBusyNotice;
 use App\Services\SubscriptionService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -34,11 +35,15 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
     protected $organizationId;
     protected $isNewChat;
 
-    public function __construct($contactId, $organizationId, $isNewChat = false)
+    /** رسالة العميل التي شغّلت الوظيفة: منها يُقاس سكوته ونوع ما كتب. */
+    protected ?int $chatId;
+
+    public function __construct($contactId, $organizationId, $isNewChat = false, ?int $chatId = null)
     {
         $this->contactId = $contactId;
         $this->organizationId = $organizationId;
         $this->isNewChat = $isNewChat;
+        $this->chatId = $chatId;
     }
 
     public function uniqueId(): string
@@ -55,19 +60,27 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
                 return null;
             }
 
-            return DB::transaction(function () use ($settings) {
+            // فُتحت محادثة الآن (جديدة أو أُعيد فتحها)؟ يُعرف داخل المعاملة،
+            // ويُعمل به بعدها.
+            $conversationOpened = false;
+
+            $assignedTo = DB::transaction(function () use ($settings, &$conversationOpened) {
+                $conversationOpened = false;
+
                 $ticket = ChatTicket::where('contact_id', $this->contactId)
                     ->orderByDesc('id')
                     ->lockForUpdate()
                     ->first();
 
                 if (!$ticket && $this->isNewChat) {
+                    $conversationOpened = true;
                     $ticket = $this->createTicket($settings);
 
                     return $ticket->assigned_to;
                 }
 
                 if ($ticket && $ticket->status === 'closed') {
+                    $conversationOpened = true;
                     $ticket = $this->reopenTicket($ticket, $settings);
 
                     return $ticket->assigned_to;
@@ -75,6 +88,10 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
 
                 return null;
             }, 3);
+
+            $this->notifyIfAllAgentsBusy($conversationOpened, $settings);
+
+            return $assignedTo;
         } catch (\Throwable $e) {
             Log::error('ProcessTicketAssignmentJob failed', [
                 'organization_id' => $this->organizationId,
@@ -84,6 +101,39 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
             ]);
 
             throw $e;
+        }
+    }
+
+    /**
+     * رسالة «كل الموظفين مشغولون» لمن بدأ كلاماً جديداً: محادثة فُتحت للتوّ،
+     * أو محادثة مفتوحة عاد إليها العميل بعد سكوت (التجّار لا يُغلقونها).
+     *
+     * سؤال السكوت استعلامٌ على كل رسالة في محادثة مفتوحة، فلا يُسأل إلا لمنشأة
+     * فعّلت الخاصية (من الإعدادات المخزّنة هنا؛ حفظها في الويب والتطبيق يُسقطها).
+     *
+     * تعثّرها لا يُفشل الوظيفة: هذه تعمل متزامنةً داخل معالجة رسالة العميل
+     * (ProcessIncomingMessageJob وInboundMessageRecorder)، وإسقاطها يُسقط
+     * الردّ الآلي والبثّ للواجهة معها. يُسجَّل الخطأ ويمضي.
+     */
+    private function notifyIfAllAgentsBusy(bool $conversationOpened, $settings): void
+    {
+        if (!$conversationOpened && empty($settings->tickets->busy_notice->active)) {
+            return;
+        }
+
+        try {
+            app(AgentsBusyNotice::class)->handle(
+                (int) $this->organizationId,
+                (int) $this->contactId,
+                $this->chatId,
+                $conversationOpened
+            );
+        } catch (\Throwable $e) {
+            Log::error('Agents busy notice failed', [
+                'organization_id' => (int) $this->organizationId,
+                'contact_id' => (int) $this->contactId,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 

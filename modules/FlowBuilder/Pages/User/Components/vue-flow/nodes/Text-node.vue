@@ -6,16 +6,19 @@ import { Handle, Position, useVueFlow, useNode } from '@vue-flow/core'
 import { Menubar, MenubarMenu, MenubarTrigger, MenubarContent, MenubarItem } from '@modules/FlowBuilder/Pages/User/Components/ui/menubar'
 
 import FormInput from '@/Components/FormInput.vue';
+import { useTrans } from '@/Composables/useTrans'
 import { nextNodeId } from '@modules/FlowBuilder/Pages/User/Components/vue-flow/flowNodes.js'
 import type { NodeProps } from '@vue-flow/core'
 
 const props = defineProps<NodeProps>()
+const trans = useTrans()
 
 // مولّد القماش: معرّف عقدةٍ محذوفة لا يُعاد لنسخة جديدة (main-canvas.vue).
 const nextFlowNodeId = inject<(() => string) | null>('nextFlowNodeId', null)
 
 const textAreaRef = ref(null);
-const title = ref(props.data.title)
+// المسحوبة من القائمة تُحفظ بنوعها عنواناً («text»): يُعرض اسمها المترجم.
+const title = ref(props.data.title && props.data.title !== 'text' ? props.data.title : trans('Simple text'))
 const textInput = ref(props.data.metadata?.fields["body"] || '')
 // حدّ واتساب لرسالة النصّ؛ الخادم يقصّ عنده.
 const characterLimit = ref('4096');
@@ -156,7 +159,7 @@ onMounted(() => {
     <div class="flex flex-col gap-y-2">
       <div class="flex justify-between items-center">
         <div class="flex gap-x-2">
-          <img src="~@/assets/images/icon_LLM.png" class="mt-1 h-4 w-4" alt="LLM icon" />
+          <img src="~@/assets/images/icon_LLM.png" class="mt-1 h-4 w-4" alt="" />
           <div class="flex flex-col gap-y-1">
             <FormInput v-if="isEditTitle" v-model="title" :name="''" :type="'text'" :class="'col-span-4'" @focusout="finishRename" @keyup.enter="finishRename"/>
             <h3 class="text-base" v-else>{{ title }}</h3>

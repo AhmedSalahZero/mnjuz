@@ -203,13 +203,13 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::post('/chats/update-sort-direction', [App\Http\Controllers\User\ChatController::class, 'updateChatSortDirection']);
                 Route::get('/chats/{contactId}/messages', [App\Http\Controllers\User\ChatController::class, 'loadMoreMessages']);
                 Route::get('/chats/{uuid?}', [App\Http\Controllers\User\ChatController::class, 'index']);
-                Route::post('/chats', [App\Http\Controllers\User\ChatController::class, 'sendMessage']);
+                Route::post('/chats', [App\Http\Controllers\User\ChatController::class, 'sendMessage'])->middleware('message.limit:web');
                 Route::post('/chats/open-by-phone', [App\Http\Controllers\User\ChatController::class, 'openByPhone']);
                 Route::post('/chats/{uuid}/read', [App\Http\Controllers\User\ChatController::class, 'markAsRead']);
 
                 // الرفع المجزّأ: كل قطعة طلب قصير، فلا يبلغ أي طلب مهلة
                 // الوكيل الأمامي مهما كبر الملف أو بطؤت الشبكة.
-                Route::post('/chats/upload/chunk', [App\Http\Controllers\User\ChunkedUploadController::class, 'store']);
+                Route::post('/chats/upload/chunk', [App\Http\Controllers\User\ChunkedUploadController::class, 'store'])->middleware('message.limit:web');
                 Route::delete('/chats/upload/chunk', [App\Http\Controllers\User\ChunkedUploadController::class, 'destroy']);
                 Route::get('/shortcuts/available', [App\Http\Controllers\User\ShortcutController::class, 'available']);
                 Route::get('/performance', [App\Http\Controllers\User\AgentPerformanceController::class, 'index']);
@@ -223,10 +223,10 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::delete('/chats/{uuid}', [App\Http\Controllers\User\ChatController::class, 'deleteChats']);
                 // لا GET يُرسل رسالة: طلب GET لا يمرّ على حماية CSRF، فرابطٌ أو صورة
                 // في صفحة أخرى كانت ترسل باسم الموظف. الإرسال عبر POST /chats وحده.
-                Route::post('/chat/{uuid}/send/template', [App\Http\Controllers\User\ChatController::class, 'sendTemplateMessage']);
-				Route::post('/chat/{uuid}/send/auth-template', [App\Http\Controllers\User\ChatController::class, 'sendAuthTemplate']);
-                Route::post('/chat/{uuid}/request-location', [App\Http\Controllers\User\ChatController::class, 'requestLocation']);
-                Route::post('/chat/{uuid}/send-location', [App\Http\Controllers\User\ChatController::class, 'sendLocation']);
+                Route::post('/chat/{uuid}/send/template', [App\Http\Controllers\User\ChatController::class, 'sendTemplateMessage'])->middleware('message.limit:web');
+				Route::post('/chat/{uuid}/send/auth-template', [App\Http\Controllers\User\ChatController::class, 'sendAuthTemplate'])->middleware('message.limit:web');
+                Route::post('/chat/{uuid}/request-location', [App\Http\Controllers\User\ChatController::class, 'requestLocation'])->middleware('message.limit:web');
+                Route::post('/chat/{uuid}/send-location', [App\Http\Controllers\User\ChatController::class, 'sendLocation'])->middleware('message.limit:web');
                 Route::post('/chat/{uuid}/block', [App\Http\Controllers\User\ChatController::class, 'blockContact']);
                 Route::post('/chat/{uuid}/unblock', [App\Http\Controllers\User\ChatController::class, 'unblockContact']);
                 Route::get('/chat/test/{id}', [App\Http\Controllers\User\ChatController::class, 'sendAutoReply']);
@@ -241,6 +241,7 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::get('/contacts/import/status', [App\Http\Controllers\User\ContactController::class, 'importStatus']);
                 Route::post('/contacts/{uuid}', [App\Http\Controllers\User\ContactController::class, 'update']);
                 Route::put('/contacts/favorite/{uuid}', [App\Http\Controllers\User\ContactController::class, 'favorite']);
+                Route::put('/contacts/{uuid}/marketing', [App\Http\Controllers\User\ContactController::class, 'marketing'])->name('contacts.marketing');
                 Route::delete('/contacts', [App\Http\Controllers\User\ContactController::class, 'delete']);
 
                 Route::get('/contact-groups/{uuid?}', [App\Http\Controllers\User\ContactGroupController::class, 'index']);
@@ -256,6 +257,9 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::delete('/contact-categories', [App\Http\Controllers\User\ContactCategoryController::class, 'delete']);
 
                 Route::get('/campaigns/media-history', [App\Http\Controllers\User\CampaignController::class, 'mediaHistory']);
+                // منتقي «جهات اتصال محددة» — قبل /campaigns/{uuid?} وإلّا قُرئ «recipients» uuid حملة.
+                Route::get('/campaigns/recipients', [App\Http\Controllers\User\CampaignController::class, 'recipients']);
+                Route::get('/campaigns/recipients/ids', [App\Http\Controllers\User\CampaignController::class, 'recipientIds']);
                 Route::delete('/campaigns/media-history/{uuid}', [App\Http\Controllers\User\CampaignController::class, 'deleteMediaHistory']);
                 Route::get('/campaigns/{uuid?}', [App\Http\Controllers\User\CampaignController::class, 'index'])->name('campaigns');
                 Route::post('/campaigns', [App\Http\Controllers\User\CampaignController::class, 'store']);
@@ -296,11 +300,9 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::put('/automation/basic/{uuid}', [App\Http\Controllers\User\CannedReplyController::class, 'update'])->name('cannedReply.update');
                 Route::delete('/automation/basic/{uuid}', [App\Http\Controllers\User\CannedReplyController::class, 'delete'])->name('cannedReply.destroy');
 
-                // بوابة واز أعمال داخل التطبيق: الفواتير الرسمية وحجز مواعيد الدعم.
-                // تُعرَّف قبل /support/{uuid?} وإلا التقط المسار الديناميكي "meetings".
-                Route::get('/support/meetings', [App\Http\Controllers\User\WazPortalController::class, 'meetings'])->name('waz.meetings');
-                Route::post('/support/meetings', [App\Http\Controllers\User\WazPortalController::class, 'bookMeeting']);
-                Route::delete('/support/meetings/{meetingId}', [App\Http\Controllers\User\WazPortalController::class, 'cancelMeeting'])->whereNumber('meetingId');
+                // حجز مواعيد الدعم أُزيل: من يريد موعداً يفتح تذكرة. الرابط القديم
+                // يعود لصفحة الدعم، ويُعرَّف قبل /support/{uuid?} وإلا فُتحت تذكرة "meetings".
+                Route::redirect('/support/meetings', '/support');
 
                 Route::get('/support/{uuid?}', [App\Http\Controllers\User\TicketController::class, 'index'])->name('support');
                 Route::post('/support', [App\Http\Controllers\User\TicketController::class, 'store']);
@@ -320,6 +322,8 @@ Route::middleware(['auth:user'])->group(function () {
                     Route::post('/settings/leave-organization', [App\Http\Controllers\User\SettingController::class, 'leaveCurrentOrganization']);
                     Route::post('/settings/delete-account', [App\Http\Controllers\User\SettingController::class, 'deleteAccount']);
                     Route::get('/settings/m', [App\Http\Controllers\User\SettingController::class, 'mobileView']);
+                    // استهلاك الباقة: الرسائل والحملات شهرياً، والباقي إجمالاً.
+                    Route::get('/settings/usage', [App\Http\Controllers\User\SettingController::class, 'usage']);
                     Route::get('/settings/whatsapp', [App\Http\Controllers\User\SettingController::class, 'viewWhatsappSettings']);
                     Route::get('/settings/plugins', [App\Http\Controllers\User\PluginController::class, 'index']);
                     // قنوات التواصل الأخرى. صفحة مستقلّة عن /settings/whatsapp
@@ -416,6 +420,10 @@ Route::middleware(['auth:user'])->group(function () {
 Route::middleware(['auth:user'])->group(function () {
     Route::post('/admin-exit-organization-preview', [App\Http\Controllers\Admin\OrganizationController::class, 'exitManagerPreview'])
         ->name('admin.exit-organization-preview');
+    // نافذة الرسالة الجماعية: خارج فحص الاشتراك، فالمنشأة المنتهية (تُحوَّل
+    // إلى الفوترة وتراها هناك) تستطيع إغلاقها.
+    Route::post('/platform-announcements/{uuid}/read', [App\Http\Controllers\User\PlatformAnnouncementController::class, 'markRead'])
+        ->middleware('throttle:30,1');
 });
 
 //Admin Panel Routes
@@ -427,6 +435,13 @@ Route::prefix('admin')->middleware(['web', 'auth:admin', 'admin.developer'])->gr
     Route::post('organizations/{uuid}/enter-as-manager', [App\Http\Controllers\Admin\OrganizationController::class, 'enterAsManager'])
         ->name('admin.organizations.enter-as-manager');
 	Route::post('organizations/{uuid}/toggle',[App\Http\Controllers\Admin\OrganizationController::class,'toggleBanStatus'])->name('organizations.toggleBanStatus');
+    // الرسائل الجماعية إلى ملّاك المنشآت. المسارات الثابتة قبل {uuid}.
+    Route::get('announcements', [App\Http\Controllers\Admin\PlatformAnnouncementController::class, 'index']);
+    Route::get('announcements/create', [App\Http\Controllers\Admin\PlatformAnnouncementController::class, 'create']);
+    Route::get('announcements/organizations', [App\Http\Controllers\Admin\PlatformAnnouncementController::class, 'organizations'])->middleware('throttle:120,1');
+    Route::post('announcements/preview', [App\Http\Controllers\Admin\PlatformAnnouncementController::class, 'preview'])->middleware('throttle:60,1');
+    Route::post('announcements', [App\Http\Controllers\Admin\PlatformAnnouncementController::class, 'store']);
+    Route::get('announcements/{uuid}', [App\Http\Controllers\Admin\PlatformAnnouncementController::class, 'show']);
     /*Route::resource('blog/posts', App\Http\Controllers\Admin\BlogController::class);
     Route::resource('blog/categories', App\Http\Controllers\Admin\BlogCategoryController::class);
     Route::resource('blog/authors', App\Http\Controllers\Admin\BlogAuthorController::class);

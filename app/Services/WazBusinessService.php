@@ -866,50 +866,6 @@ class WazBusinessService
     }
 
     /**
-     * حجز موعد اجتماع. اللون يصنّف سبب الاجتماع لفريق الدعم — مفاتيحه في
-     * config('waz.meetings.colors').
-     *
-     * @param  array{company_id: int, title: string, description: string, start: \DateTimeInterface, reason?: string}  $data
-     * @return array<string, mixed>
-     *
-     * @throws WazBusinessException
-     */
-    public function bookMeeting(array $data): array
-    {
-        $cfg = config('waz.meetings');
-
-        return $this->post('/api/calendar/', [
-            'title' => $data['title'],
-            'description' => $data['description'],
-            'start' => $data['start']->format($cfg['datetime_format']),
-            'color' => $cfg['colors'][$data['reason'] ?? ''] ?? $cfg['default_color'],
-            'userid' => (string) $data['company_id'],
-            'reminder_before_type' => $cfg['reminder_before_type'],
-            'reminder_before' => $cfg['reminder_before'],
-            'isstartnotified' => '1',
-            'public' => '1',
-        ]);
-    }
-
-    /**
-     * كل المواعيد المحجوزة.
-     *
-     * @return array<int, mixed>
-     */
-    public function listMeetings(): array
-    {
-        return $this->get('/api/calendar/');
-    }
-
-    /**
-     * إلغاء موعد.
-     */
-    public function deleteMeeting(int $meetingId): bool
-    {
-        return $this->delete('/api/calendar/' . $meetingId);
-    }
-
-    /**
      * رقم فاتورة عشوائي غير مكرّر — التوثيق يطلب رقماً فريداً بطول ثابت.
      */
     private function invoiceNumber(): string

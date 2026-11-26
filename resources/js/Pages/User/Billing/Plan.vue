@@ -60,7 +60,7 @@
 										</svg>
 									</span>
 									<h3>{{ getDetail(item?.metadata, 'campaign_limit') == '-1' ? $t('Unlimited') : getDetail(item?.metadata, 'campaign_limit') }}
-										{{ $t('Campaigns') }}
+										{{ $t('Campaigns') }}<template v-if="getDetail(item?.metadata, 'campaign_limit') != '-1'"> {{ $t('/ month') }}</template>
 									</h3>
 								</div>
 							</div>
@@ -78,7 +78,7 @@
 										</svg>
 									</span>
 									<h3>{{ getDetail(item?.metadata, 'message_limit') == '-1' ? $t('Unlimited') : getDetail(item?.metadata, 'message_limit') }}
-										{{ $t('Messages') }}
+										{{ $t('Messages') }}<template v-if="getDetail(item?.metadata, 'message_limit') != '-1'"> {{ $t('/ month') }}</template>
 									</h3>
 								</div>
 							</div>

@@ -63,6 +63,10 @@ class OrganizationController extends BaseController
             'mode' => $mode,
             'filters' => $request->all(),
             'broadcastProviders' => $this->broadcastProviders(),
+            // استهلاك باقة هذه المنشأة — بتوقيتها هي لا بجلسة الأدمن.
+            'usage' => $res['organization']
+                ? \App\Services\Subscription\PlanUsage::summary((int) $res['organization']->id)
+                : null,
         ]);
     }
 

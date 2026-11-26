@@ -5,6 +5,7 @@ namespace Modules\FlowBuilder\Services;
 use App\Models\Contact;
 use App\Models\ContactGroup;
 use App\Models\Organization;
+use App\Services\MarketingOptOut;
 use App\Services\WhatsappService;
 use App\Services\Messaging\AutomationTransport;
 use Illuminate\Support\Facades\Http;
@@ -150,24 +151,14 @@ class ActionExecutionService
      *
      * الانسحاب الآن علامة مستقلّة عن العضوية، تُحترم في كل مسارات الحملات ولو
      * أُعيد إدراج جهة الاتصال في مجموعة لاحقاً.
+     *
+     * والعلامة للشخص لا للصفّ: صفوف الرقم نفسه بصيغه القديمة تُنزع وتُعلَّم
+     * معه، والإزالة والعلامة في معاملة واحدة (MarketingOptOut::optOut). أوّل
+     * انسحاب يبقى تاريخه: هو ما يُحتجّ به عند المراجعة.
      */
     private function executeRemoveFromGroup($config, $contact)
     {
-        // الحذف محصور بمجموعات منشأة جهة الاتصال: جدول الربط لا يحمل
-        // organization_id، فالحصر يجري عبر المجموعات نفسها.
-        $organizationGroupIds = ContactGroup::where('organization_id', $contact->organization_id)
-            ->whereNull('deleted_at')
-            ->pluck('id');
-
-        if ($organizationGroupIds->isNotEmpty()) {
-            $contact->contactGroups()->detach($organizationGroupIds->all());
-        }
-
-        // نُبقي أوّل انسحاب: تكرار مرور العميل على العقدة لا يُعيد ضبط تاريخه،
-        // وهو التاريخ الذي يُحتجّ به عند المراجعة.
-        if ($contact->marketing_opted_out_at === null) {
-            $contact->forceFill(['marketing_opted_out_at' => now()])->save();
-        }
+        app(MarketingOptOut::class)->optOut($contact, leaveGroups: true);
 
         return true;
     }
@@ -184,16 +175,16 @@ class ActionExecutionService
      */
     private function executeResubscribeMarketing($contact): bool
     {
-        $optedOutAt = $contact->marketing_opted_out_at;
+        // صفوف الرقم كلّها، والمحذوف منها: وإلّا ورث الصفّ الجديد علامته.
+        $cleared = app(MarketingOptOut::class)->resubscribe($contact);
 
-        if ($optedOutAt !== null) {
-            $contact->forceFill(['marketing_opted_out_at' => null])->save();
-
+        if ($cleared !== []) {
             // تاريخ الانسحاب يُمسح من جهة الاتصال، فيبقى هنا للمراجعة.
             Log::info('Contact resubscribed to marketing from a flow', [
                 'organization_id' => $contact->organization_id,
                 'contact_id' => $contact->id,
-                'opted_out_at' => (string) $optedOutAt,
+                'opted_out_at' => $cleared[$contact->id] ?? (string) min($cleared),
+                'cleared' => $cleared,
             ]);
         }
 

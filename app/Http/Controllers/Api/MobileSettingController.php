@@ -9,9 +9,12 @@ use App\Models\ContactGroup;
 use App\Models\Organization;
 use App\Models\Template;
 use App\Services\ActivityLogger;
+use App\Services\CampaignSendPace;
+use App\Services\Chat\AgentsBusyNotice;
 use App\Services\ContactPlaceholderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -37,6 +40,20 @@ class MobileSettingController extends Controller
      * التطبيق يعرض `label` ويُدرج `value` في موضع المؤشّر، ولا يستبدل شيئاً
      * بنفسه — الاستبدال كلّه في الخادم وقت الإرسال.
      */
+    /**
+     * استهلاك الباقة كما في إعدادات الويب (PlanUsage::summary): الرسائل
+     * والحملات في شهر الاشتراك الحالي (من تاريخ الدفع)، والباقي إجمالاً.
+     * للمالك والمدير كالويب — الموظّف لا يرى إعدادات المنشأة.
+     */
+    public function usage(Request $request): JsonResponse
+    {
+        if (!$this->isPrivileged($request)) {
+            return $this->forbidden();
+        }
+
+        return $this->ok(\App\Services\Subscription\PlanUsage::summary($this->organizationId($request)));
+    }
+
     public function placeholders(Request $request): JsonResponse
     {
         return $this->ok(
@@ -55,6 +72,7 @@ class MobileSettingController extends Controller
 
         $metadata = $this->metadata($organization);
         $address = $organization->address ? json_decode($organization->address, true) : [];
+        $sendPace = CampaignSendPace::settings($metadata);
 
         return $this->ok([
             'organization' => [
@@ -74,6 +92,11 @@ class MobileSettingController extends Controller
                 'resend_intervals' => array_values((array) ($metadata['campaigns']['resend_intervals'] ?? [])),
                 'move_failed_contacts_to_group' => (bool) ($metadata['campaigns']['move_failed_contacts_to_group'] ?? false),
                 'failed_campaign_group' => $metadata['campaigns']['failed_campaign_group'] ?? null,
+                // المدة بين كل send_pause_group_size جهات اتصال، 0 = بلا انتظار.
+                // الحجم والحدّ الأقصى للقراءة: بهما يكتب التطبيق نصّ الحقل وحدّه.
+                'send_pause_minutes' => $sendPace['minutes'],
+                'send_pause_group_size' => $sendPace['group_size'],
+                'send_pause_max_minutes' => $sendPace['max_minutes'],
             ],
             'support' => [
                 'ticket_form_url' => $metadata['support']['ticket_form_url'] ?? null,
@@ -250,6 +273,7 @@ class MobileSettingController extends Controller
             'campaigns.resend_intervals.*' => 'integer|min:1',
             'campaigns.move_failed_contacts_to_group' => 'nullable|boolean',
             'campaigns.failed_campaign_group' => 'nullable|string|max:64',
+            'campaigns.send_pause_minutes' => 'nullable|integer|min:0|max:' . CampaignSendPace::MAX_PAUSE_MINUTES,
             'support' => 'nullable|array',
             'support.ticket_form_url' => 'nullable|url|max:2048',
             'auth_template' => 'nullable|string|max:64',
@@ -277,7 +301,9 @@ class MobileSettingController extends Controller
 
             $metadata[$section] = array_merge(
                 (array) ($metadata[$section] ?? []),
-                (array) $request->input($section)
+                $section === 'campaigns'
+                    ? $this->campaignsInput((array) $request->input($section))
+                    : (array) $request->input($section)
             );
         }
 
@@ -289,6 +315,24 @@ class MobileSettingController extends Controller
         ActivityLogger::log(ActivityLogger::SETTINGS_UPDATED, null, null, null, [], $organizationId);
 
         return $this->general($request);
+    }
+
+    /**
+     * قسم الحملات كما يُحفظ: المدة عددٌ صحيح، وما يُعرض للقراءة فقط
+     * (حجم المجموعة والحدّ الأقصى) لا يُخزَّن إن أعاده التطبيق مع الحفظ.
+     *
+     * @param  array<string, mixed>  $campaigns
+     * @return array<string, mixed>
+     */
+    private function campaignsInput(array $campaigns): array
+    {
+        unset($campaigns['send_pause_group_size'], $campaigns['send_pause_max_minutes']);
+
+        if (array_key_exists('send_pause_minutes', $campaigns)) {
+            $campaigns['send_pause_minutes'] = (int) $campaigns['send_pause_minutes'];
+        }
+
+        return $campaigns;
     }
 
     /**
@@ -457,6 +501,88 @@ class MobileSettingController extends Controller
             'working_hours' => $slots,
             'working_hours_outside_message' => $metadata['working_hours_outside_message'],
         ], __('Settings updated successfully'));
+    }
+
+    /**
+     * رسالة «كل الموظفين مشغولون»: نفس إعداد صفحة التذاكر على الويب.
+     * تعمل والتذاكر مفعّلة فقط، فيُرجَع ticketing_active ليشرح التطبيق ذلك.
+     */
+    public function busyNotice(Request $request): JsonResponse
+    {
+        $organization = Organization::find($this->organizationId($request));
+
+        if (!$organization) {
+            return $this->fail(404, __('No active organization was found for your account. Please select an organization and try again.'));
+        }
+
+        return $this->ok($this->busyNoticePayload($this->metadata($organization)));
+    }
+
+    public function updateBusyNotice(Request $request): JsonResponse
+    {
+        if (!$this->isPrivileged($request)) {
+            return $this->forbidden();
+        }
+
+        $input = $request->all();
+
+        // multipart يرسل القيم نصوصاً ("true"/"false")، وقاعدة boolean ترفضها.
+        // النصوص وحدها: filter_var(null) يُرجع false، فكان null يُحفظ «مطفأ».
+        if (is_string($request->input('active'))) {
+            $active = filter_var($request->input('active'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($active !== null) {
+                $input['active'] = $active;
+            }
+        }
+
+        $validator = Validator::make($input, [
+            'active' => 'sometimes|boolean',
+            'message' => 'sometimes|nullable|string|max:' . AgentsBusyNotice::MESSAGE_MAX_LENGTH,
+            'max_open' => 'sometimes|integer|min:1|max:' . AgentsBusyNotice::MAX_OPEN_LIMIT,
+        ]);
+
+        if ($validator->fails()) {
+            return $this->fail(400, __('The provided data is invalid.'), $validator->errors()->toArray());
+        }
+
+        $organizationId = $this->organizationId($request);
+        $organization = Organization::find($organizationId);
+
+        if (!$organization) {
+            return $this->fail(404, __('No active organization was found for your account. Please select an organization and try again.'));
+        }
+
+        $metadata = AgentsBusyNotice::applyChanges($this->metadata($organization), $validator->validated());
+
+        $organization->metadata = json_encode($metadata);
+        $organization->save();
+
+        // وظيفة التذاكر تقرأ الإعدادات من كاش 30 دقيقة، ومنه تعرف أن الخاصية
+        // مفعّلة للعميل الراجع. كما يفعل حفظ إعدادات التذاكر في الويب.
+        Cache::forget("org_settings_{$organizationId}");
+
+        ActivityLogger::log(ActivityLogger::SETTINGS_UPDATED, null, null, null, [], $organizationId);
+
+        return $this->ok($this->busyNoticePayload($metadata), __('Settings updated successfully'));
+    }
+
+    /**
+     * @param array<string, mixed> $metadata
+     * @return array<string, mixed>
+     */
+    private function busyNoticePayload(array $metadata): array
+    {
+        $settings = AgentsBusyNotice::settings($metadata);
+
+        return [
+            'active' => $settings['active'],
+            'message' => $settings['message'],
+            'default_message' => AgentsBusyNotice::DEFAULT_MESSAGE,
+            'max_open' => $settings['max_open'],
+            'max_open_limit' => AgentsBusyNotice::MAX_OPEN_LIMIT,
+            'window_minutes' => AgentsBusyNotice::ACTIVE_WINDOW_MINUTES,
+            'ticketing_active' => (bool) ($metadata['tickets']['active'] ?? false),
+        ];
     }
 
     /** @return array<string, mixed> */

@@ -85,12 +85,18 @@ class CampaignRetryService
             return false;
         }
 
-        return CampaignLog::where('campaign_id', $campaign->id)
+        $failed = CampaignLog::where('campaign_id', $campaign->id)
             ->where('status', 'failed')
             ->whereRaw(
                 '(SELECT COUNT(*) FROM campaign_log_retries WHERE campaign_log_retries.campaign_log_id = campaign_logs.id) < ?',
                 [$settings['max_retries']]
-            )
+            );
+
+        // فشلٌ حسمه الانسحاب من التسويق أو نفاد حدّ رسائل الشهر لا يُعاد
+        // تلقائياً: لو عُدّ «ينتظر إعادة» بقيت الحملة جارية إلى الأبد.
+        $failed = \App\Services\Subscription\CampaignMessageLimit::whereNotClosedByLimit($failed);
+
+        return MarketingOptOut::whereNotClosedByOptOut($failed)
             // فشل البريد النهائي (عنوان مرفوض، ملغى الاشتراك…) لا يُعاد، فلا
             // يُبقي الحملة «جارية» إلى الأبد. الرمز يكتبه json_encode عندنا.
             ->when($campaign->channel === \App\Services\Messaging\Channel::EMAIL, function ($query) {
@@ -180,6 +186,12 @@ class CampaignRetryService
             return;
         }
 
+        // انسحب بعد أن وصلته: لا إعادة، فلا تُفتح الحملة المكتملة لأجلها. يبقى
+        // السجلّ كما هو، كالفشل النهائي أعلاه، والفشل ظاهرٌ في chats.status.
+        if (app(MarketingOptOut::class)->blocksCampaignSend($log->contact, $log->campaign)) {
+            return;
+        }
+
         $log->status = 'failed';
         $log->save();
 
@@ -212,12 +224,24 @@ class CampaignRetryService
      */
     public function scheduleNextRetry(CampaignLog $log): bool
     {
-        $log = CampaignLog::with('campaign.organization', 'retries')->find($log->id);
+        $log = CampaignLog::with('campaign.organization', 'retries', 'contact')->find($log->id);
         if (!$log || !$log->campaign || $log->status !== 'failed') {
             return false;
         }
 
         if (!$this->isCampaignLive($log->campaign)) {
+            return false;
+        }
+
+        // انسحب صاحبه من التسويق: لا تُرسل إليه إعادةٌ بعد ساعات. يغطّي كل من
+        // يجدول من هنا — مهمّة الإرسال، وبلاغ الـ webhook، والسجلّات العالقة.
+        if (MarketingOptOut::closedByOptOut($log)) {
+            return false;
+        }
+
+        // أغلقه نفاد حدّ رسائل الشهر: إعادته بعد ساعات تصطدم بالحدّ نفسه. يُعاد
+        // يدوياً («إعادة إرسال الفاشل») حين يتّسع الحدّ.
+        if (\App\Services\Subscription\CampaignMessageLimit::isLimitFailure($log->getRawOriginal('metadata'))) {
             return false;
         }
 
@@ -357,6 +381,55 @@ class CampaignRetryService
         );
     }
 
+    /**
+     * يُغلق سجلّاً بلا إرسال لأن جهة اتصاله انسحبت من التسويق بعد إنشائه.
+     *
+     * failed كسجلّ جهة الاتصال المحذوفة (لا حالة جديدة في المخطّط)، ومعه رمزٌ
+     * يجعله نهائياً: لا إعادة محاولة ولا «إعادة إرسال الفاشل»، ويقرأ التاجر
+     * سببه في سجلّ الحملة.
+     *
+     * @param  array{number: int, is_retry: bool}  $attemptInfo
+     */
+    public function closeOptedOutLog(CampaignLog $log, array $attemptInfo): void
+    {
+        $log->status = 'failed';
+        $log->metadata = MarketingOptOut::failureMetadata();
+        $log->save();
+
+        $this->recordAttempt(
+            $log,
+            $attemptInfo['number'],
+            'failed',
+            MarketingOptOut::ATTEMPT_REASON,
+            null,
+            $attemptInfo['is_retry']
+        );
+    }
+
+    /**
+     * يُغلق سجلّاً بلا إرسال لأن حدّ رسائل الشهر نفد أثناء الحملة.
+     *
+     * failed كالمنسحب، ورمزه message_limit_reached: لا إعادة تلقائية ولا
+     * نقل لمجموعة الفاشلين، ويدخل «إعادة إرسال الفاشل» حين يتّسع الحدّ.
+     *
+     * @param  array{number: int, is_retry: bool}  $attemptInfo
+     */
+    public function closeLimitReachedLog(CampaignLog $log, array $attemptInfo): void
+    {
+        $log->status = 'failed';
+        $log->metadata = \App\Services\Subscription\CampaignMessageLimit::failureMetadata();
+        $log->save();
+
+        $this->recordAttempt(
+            $log,
+            $attemptInfo['number'],
+            'failed',
+            \App\Services\Subscription\CampaignMessageLimit::ATTEMPT_REASON,
+            null,
+            $attemptInfo['is_retry']
+        );
+    }
+
     public function extractFailureReason($responseObject): string
     {
         if (!$responseObject) {
@@ -384,6 +457,12 @@ class CampaignRetryService
         // صفّ البريد قد يكون جهة واتساب أو تيليجرام: فشل SMTP لا يقول شيئاً
         // عن قنواته، ونقله يُخرجه من مجموعاته الأخرى.
         if ($log->campaign->channel === \App\Services\Messaging\Channel::EMAIL) {
+            return;
+        }
+
+        // المنسحب خرج من كل مجموعاته بطلبه: نقله إلى مجموعة الفاشلين يبدو
+        // للتاجر تراجعاً عن الإزالة.
+        if ($log->contact?->marketing_opted_out_at !== null) {
             return;
         }
 

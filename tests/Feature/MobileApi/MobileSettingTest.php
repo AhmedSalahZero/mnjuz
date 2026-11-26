@@ -197,6 +197,78 @@ class MobileSettingTest extends MobileApiTestCase
         $this->getJson('/api/v1/settings/general')->assertOk();
     }
 
+    // ------------------------------------------------- المدة بين دفعات الحملات
+
+    /** بلا إعداد: 0 أي بلا انتظار، ومعه حجم المجموعة وأقصى المدة ليرسم التطبيق الحقل. */
+    public function test_it_returns_the_campaign_send_pause_with_its_defaults(): void
+    {
+        $this->getJson('/api/v1/settings/general')
+            ->assertOk()
+            ->assertJsonPath('data.campaigns.send_pause_minutes', 0)
+            ->assertJsonPath('data.campaigns.send_pause_group_size', 10)
+            ->assertJsonPath('data.campaigns.send_pause_max_minutes', 60);
+    }
+
+    public function test_it_returns_the_saved_campaign_send_pause(): void
+    {
+        $this->setMetadata(['campaigns' => ['send_pause_minutes' => 4]]);
+
+        $this->getJson('/api/v1/settings/general')
+            ->assertOk()
+            ->assertJsonPath('data.campaigns.send_pause_minutes', 4);
+    }
+
+    /** إرسالٌ جزئيّ للمدة وحدها: إعدادات إعادة المحاولة تبقى. */
+    public function test_it_saves_the_campaign_send_pause_without_touching_the_retry_settings(): void
+    {
+        $this->setMetadata(['campaigns' => ['enable_resend' => true, 'resend_intervals' => [5, 10]]]);
+
+        $this->postJson('/api/v1/settings/general', ['campaigns' => ['send_pause_minutes' => 3]])
+            ->assertOk()
+            ->assertJsonPath('data.campaigns.send_pause_minutes', 3);
+
+        $campaigns = $this->metadata()['campaigns'];
+        $this->assertSame(3, $campaigns['send_pause_minutes']);
+        $this->assertSame([5, 10], $campaigns['resend_intervals'], 'إعادة المحاولة ضاعت');
+        $this->assertTrue($campaigns['enable_resend']);
+    }
+
+    public function test_a_campaign_send_pause_outside_zero_to_sixty_is_rejected(): void
+    {
+        foreach ([-1, 61, 'abc', 2.5] as $invalid) {
+            $response = $this->postJson('/api/v1/settings/general', ['campaigns' => ['send_pause_minutes' => $invalid]]);
+
+            $response->assertStatus(400);
+            $this->assertArrayHasKey('campaigns.send_pause_minutes', $response->json('errors'));
+        }
+
+        $this->assertArrayNotHasKey('send_pause_minutes', $this->metadata()['campaigns'] ?? []);
+    }
+
+    /** الحقلان المعروضان للقراءة لا يُخزَّنان إن أعادهما التطبيق مع الحفظ. */
+    public function test_the_read_only_pause_fields_are_not_stored(): void
+    {
+        $this->postJson('/api/v1/settings/general', ['campaigns' => [
+            'send_pause_minutes' => 2, 'send_pause_group_size' => 50, 'send_pause_max_minutes' => 999,
+        ]])->assertOk()
+            ->assertJsonPath('data.campaigns.send_pause_group_size', 10)
+            ->assertJsonPath('data.campaigns.send_pause_max_minutes', 60);
+
+        $campaigns = $this->metadata()['campaigns'];
+        $this->assertArrayNotHasKey('send_pause_group_size', $campaigns);
+        $this->assertArrayNotHasKey('send_pause_max_minutes', $campaigns);
+    }
+
+    public function test_an_agent_cannot_change_the_campaign_send_pause(): void
+    {
+        $this->actAs($this->member('agent'));
+
+        $this->postJson('/api/v1/settings/general', ['campaigns' => ['send_pause_minutes' => 5]])
+            ->assertStatus(403);
+
+        $this->assertArrayNotHasKey('send_pause_minutes', $this->metadata()['campaigns'] ?? []);
+    }
+
     // ------------------------------------------------- أوقات العمل
 
     public function test_it_returns_working_hours(): void

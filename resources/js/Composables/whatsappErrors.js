@@ -26,6 +26,17 @@ export const WHATSAPP_ERROR_EXPLANATIONS = {
     130403: 'WhatsApp temporarily blocked sending because of too many requests. Try again later.',
 }
 
+/**
+ * سجلّات حملةٍ أغلقها نظامنا بلا إرسال، وكودها نصّ لا رقم (لا يُخلط بأكواد
+ * Meta). النظيرة في App\Support\WhatsappErrorExplainer::SKIP_EXPLANATIONS،
+ * والرموز في App\Services\MarketingOptOut::FAILURE_CODE و
+ * App\Services\Subscription\CampaignMessageLimit::FAILURE_CODE.
+ */
+export const CAMPAIGN_SKIP_EXPLANATIONS = {
+    marketing_opted_out: 'The contact opted out of marketing, so this campaign was not sent to them.',
+    message_limit_reached: 'This month\'s message limit was reached before this message was sent. Resend the failed messages after the limit resets or after upgrading the plan.',
+}
+
 /** هل الكود معروف لدينا بشرحٍ عربي؟ */
 export function hasWhatsappExplanation(code) {
     return Object.prototype.hasOwnProperty.call(WHATSAPP_ERROR_EXPLANATIONS, Number(code))
@@ -55,7 +66,7 @@ export function explainWhatsappErrorCode(code) {
  * (data.error)، وكلاهما قد يصل نصّاً أو كائناً.
  *
  * @param {string|object|null|undefined} payload
- * @returns {{code: number|null, title: string, message: string, details: string}|null}
+ * @returns {{code: number|null, key: string, title: string, message: string, details: string}|null}
  */
 export function firstWhatsappError(payload) {
     let data = payload
@@ -84,6 +95,8 @@ export function firstWhatsappError(payload) {
 
     return {
         code: Number.isFinite(code) ? code : null,
+        // الكود النصّي كما هو (marketing_opted_out)، وNumber() يُسقطه.
+        key: typeof candidate.code === 'string' ? candidate.code : '',
         title: candidate.title ?? candidate.error_user_title ?? '',
         message: candidate.message ?? candidate.error_user_msg ?? '',
         details: candidate.error_data?.details ?? '',
@@ -103,7 +116,10 @@ export function explainWhatsappError(payload) {
         return null
     }
 
-    const explanation = explainWhatsappErrorCode(error.code)
+    const skipped = Object.prototype.hasOwnProperty.call(CAMPAIGN_SKIP_EXPLANATIONS, error.key)
+        ? CAMPAIGN_SKIP_EXPLANATIONS[error.key]
+        : ''
+    const explanation = skipped !== '' ? skipped : explainWhatsappErrorCode(error.code)
     const raw = [error.title, error.message, error.details]
         .filter((part) => typeof part === 'string' && part.trim() !== '')
         .filter((part, index, all) => all.indexOf(part) === index)

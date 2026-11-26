@@ -177,21 +177,12 @@
 					</li>
 					
 				<li class="hover:bg-slate-50 hover:text-black rounded-[5px] px-2 truncate"
-					:class="$page.url.startsWith('/support') && !$page.url.startsWith('/support/meetings') ? 'bg-slate-50 text-black' : ''">
+					:class="$page.url.startsWith('/support') ? 'bg-slate-50 text-black' : ''">
 					<Link rel="noopener noreferrer" href="/support" class="flex items-center p-2 space-x-3 rounded-md">
 						<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20a10 10 0 0 0 0-20m0 3.4c1.28 0 2.47.36 3.48.98l-2.2 2.2a3.4 3.4 0 0 0-2.56 0l-2.2-2.2A6.6 6.6 0 0 1 12 5.4M5.4 12c0-1.28.36-2.47.98-3.48l2.2 2.2a3.4 3.4 0 0 0 0 2.56l-2.2 2.2A6.6 6.6 0 0 1 5.4 12m6.6 6.6a6.6 6.6 0 0 1-3.48-.98l2.2-2.2a3.4 3.4 0 0 0 2.56 0l2.2 2.2c-1.01.62-2.2.98-3.48.98m3.62-4.32a3.4 3.4 0 0 0 0-2.56l2.2-2.2a6.57 6.57 0 0 1 0 6.96zM12 14a2 2 0 1 1 0-4a2 2 0 0 1 0 4"/></svg>
 						<span :class="menuIconsOnly ? 'hidden' : ''">{{ $t('Support') }}</span>
 						</Link>
 					</li>
-					<!-- حجز موعد مع الدعم — تحت الدعم مباشرة. متاح للموظف أيضاً لأن
-						 middleware يسمح بكل ما تحت مسار support. -->
-					<li class="hover:bg-slate-50 hover:text-black rounded-[5px] px-2 truncate"
-						:class="$page.url.startsWith('/support/meetings') ? 'bg-slate-50 text-black' : ''">
-						<Link rel="noopener noreferrer" href="/support/meetings" class="flex items-center p-2 space-x-3 rounded-md">
-							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M7 2a1 1 0 0 1 1 1v1h8V3a1 1 0 1 1 2 0v1h1a2.5 2.5 0 0 1 2.5 2.5V9h-19V6.5A2.5 2.5 0 0 1 5 4h1V3a1 1 0 0 1 1-1M2.5 11v8.5A2.5 2.5 0 0 0 5 22h14a2.5 2.5 0 0 0 2.5-2.5V11zm5 3h3v3h-3z"/></svg>
-							<span :class="menuIconsOnly ? 'hidden' : ''">{{ $t('Book a meeting') }}</span>
-					</Link>
-				</li>
 				<li v-if="isOrgPrivileged"
 					class="hover:bg-slate-50 hover:text-black rounded-[5px] px-2 truncate">
 					<Link rel="noopener noreferrer" href="/developer-tools/access-tokens"

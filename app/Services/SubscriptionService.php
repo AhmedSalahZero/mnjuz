@@ -4,14 +4,10 @@ namespace App\Services;
 
 use App\Helpers\Email;
 use App\Http\Resources\SubscriptionPlanResource;
-use App\Models\AutoReply;
 use App\Models\BillingCredit;
 use App\Models\BillingInvoice;
 use App\Models\BillingTaxRate;
 use App\Models\BillingTransaction;
-use App\Models\Campaign;
-use App\Models\Chat;
-use App\Models\Contact;
 use App\Models\Setting;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
@@ -19,10 +15,10 @@ use App\Models\TaxRate;
 use App\Models\Team;
 use App\Models\User;
 use App\Resolvers\PaymentPlatformResolver;
+use App\Services\Subscription\PlanUsage;
 use App\Support\RequestLookupCache;
 use Carbon\Carbon;
 use DB;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 
@@ -39,7 +35,7 @@ class SubscriptionService
                 return false;
             }
         }*/
-        if ($subscription && $subscription->valid_until >= now()) {
+        if ($subscription && !$subscription->hasEnded()) {
             return true;
         }
     
@@ -123,7 +119,7 @@ class SubscriptionService
         // كان الشرط `valid_until >= now()` وحده، فأي دفعة أثناء تجربة سارية
         // تسقط: ومن يشترك يفعل ذلك **قبل** انتهاء تجربته لا بعدها. النتيجة أن
         // الحالة الطبيعية كانت هي الحالة المرفوضة.
-        if ($subscription->status !== 'trial' && $subscription->valid_until >= now()) {
+        if ($subscription->status !== 'trial' && !$subscription->hasEnded()) {
             return false;
         }
 
@@ -159,9 +155,12 @@ class SubscriptionService
     }
 
     /**
+     * @param  int|null  $previousPlanId  الباقة التي كانت سارية حين تكتب البوّابة
+     *                                    الجديدة قبل الدفع (Stripe بوضع الاشتراك،
+     *                                    Pabbly). null = باقة الاشتراك الآن.
      * @return \App\Models\BillingInvoice|null الفاتورة الصادرة إن صدرت.
      */
-    public static function updateSubscriptionPlan($organizationId, $planId, $userId, ?string $couponCode = null)
+    public static function updateSubscriptionPlan($organizationId, $planId, $userId, ?string $couponCode = null, ?int $previousPlanId = null)
     {
         $plan = SubscriptionPlan::where('id', $planId)->first();
 
@@ -192,7 +191,7 @@ class SubscriptionService
             return null;
         }
 
-        $invoice = self::createBillingInvoice($billingDetails, $organizationId, $planId, $userId);
+        $invoice = self::createBillingInvoice($billingDetails, $organizationId, $planId, $userId, $previousPlanId);
 
         $team = Team::where('organization_id', $organizationId)
             ->whereIn('role', ['owner', 'manager'])
@@ -214,9 +213,10 @@ class SubscriptionService
         return $invoice;
     }
 
-    public static function createBillingInvoice($billingDetails, $organizationId, $planId, $userId)
+    /** @param int|null $previousPlanId انظر updateSubscriptionPlan */
+    public static function createBillingInvoice($billingDetails, $organizationId, $planId, $userId, ?int $previousPlanId = null)
     {
-        return DB::transaction(function () use ($billingDetails, $organizationId, $planId, $userId) {
+        return DB::transaction(function () use ($billingDetails, $organizationId, $planId, $userId, $previousPlanId) {
             $netAmount = str_replace(',', '', $billingDetails['netAmount']);
             $netAmount = (float)$netAmount;
             $totalTaxAmount = str_replace(',', '', $billingDetails['totalTaxAmount']);
@@ -297,12 +297,21 @@ class SubscriptionService
 
             //Update subscription
             $plan = SubscriptionPlan::where('id', $planId)->first();
-            
+
+            // الدفع يبدأ شهر الحدود من لحظته، ويحمل إليه ما زاد من الشهر
+            // الجاري على نصيب أيامه إن كان الاشتراك سارياً (PlanUsage::carryOver).
+            // البداية والنهاية من لحظة واحدة: شهر الاستهلاك ينتهي مع valid_until
+            // بالضبط، ولا تمرّ بينهما ثوانٍ تمنحه رصيداً جديداً قبل التجديد.
+            $paidAt = now();
+            $startedAt = $paidAt->format('Y-m-d H:i:s');
+            $carried = PlanUsage::carryOver((int) $organizationId, $startedAt, $previousPlanId);
+
             Subscription::where('organization_id', $organizationId)->update([
                 'plan_id' => $planId,
-                'start_date' => now(),
-                'valid_until' => date('Y-m-d H:i:s', strtotime('+1 ' . ($plan->period === 'monthly' ? 'month' : 'year'))),
+                'start_date' => $startedAt,
+                'valid_until' => date('Y-m-d H:i:s', strtotime('+1 ' . ($plan->period === 'monthly' ? 'month' : 'year'), $paidAt->getTimestamp())),
                 'status' => 'active',
+                'carried_usage' => $carried ? json_encode($carried) : null,
             ]);
             RequestLookupCache::forget('subscription:');
 
@@ -535,7 +544,7 @@ class SubscriptionService
     ];
 
     /** عمر عدّ الرسائل المخزَّن — كما يفعل ProcessAutoReplyJob منذ زمن. */
-    public const MESSAGE_USAGE_TTL = 60;
+    public const MESSAGE_USAGE_TTL = PlanUsage::MESSAGE_USAGE_TTL;
 
     public static function isSubscriptionFeatureLimitReached($organizationId, $feature)
     {
@@ -545,7 +554,7 @@ class SubscriptionService
             return true;
         }
 
-        if ($subscription->valid_until < now()) {
+        if ($subscription->hasEnded()) {
             return true;
         }
 
@@ -568,48 +577,50 @@ class SubscriptionService
 
         // الحدّ أولاً ثم العدّ: الباقة غير المحدودة (-1) لا تحتاج أن تعدّ شيئاً،
         // وكان العدّ يسبق المقارنة فيمسح رسائل المنشأة كلها بلا داعٍ.
-        if ($subscription->status === 'trial' && $subscription->valid_until > now()) {
+        if ($subscription->status === 'trial' && !$subscription->hasEnded()) {
             $limit = optional(Setting::where('key', 'trial_limits')->first())->value;
             $usageLimit = $limit ? json_decode($limit, true)[self::COUNTED_FEATURES[$feature]] ?? '-1' : '-1';
 
-            return $usageLimit == -1 ? false : self::featureUsage($organizationId, $feature) >= $usageLimit;
+            return $usageLimit == -1 ? false : self::featureUsage($organizationId, $feature, $subscription) >= $usageLimit;
         }
 
         if ($subscriptionPlan) {
-            return $featureLimit == -1 ? false : self::featureUsage($organizationId, $feature) >= $featureLimit;
+            return $featureLimit == -1 ? false : self::featureUsage($organizationId, $feature, $subscription) >= $featureLimit;
         }
 
         return false;
     }
 
     /**
-     * الاستهلاك الحالي لميزة معدودة.
-     *
-     * عدّ الرسائل يمرّ على كل رسائل المنشأة (مئات الآلاف عند العملاء الكبار)،
-     * ويُسأل مع كل فتح محادثة وكل رسالة واردة، فيُخزَّن دقيقة. الحدّ نفسه
-     * بالملايين، فدقيقة تأخير لا تغيّر قراراً عملياً. الباقي يُعدّ دائماً:
-     * أرقامه صغيرة، والتاجر يتوقّع أن يرى أثر الحذف فوراً.
+     * الاستهلاك الحالي لميزة معدودة: الرسائل والحملات في شهر الاشتراك الحالي
+     * (من تاريخ الدفع)، والباقي إجمالاً. القواعد كلّها في PlanUsage.
      */
-    private static function featureUsage($organizationId, string $feature): int
+    private static function featureUsage($organizationId, string $feature, ?Subscription $subscription = null): int
     {
-        $count = match ($feature) {
-            'canned_replies_limit' => fn () => AutoReply::where('organization_id', $organizationId)->whereNull('deleted_at')->count(),
-            'contacts_limit' => fn () => Contact::where('organization_id', $organizationId)->whereNull('deleted_at')->count(),
-            'campaign_limit' => fn () => Campaign::where('organization_id', $organizationId)->count(),
-            'message_limit' => fn () => Chat::where('organization_id', $organizationId)->whereNull('deleted_at')->count(),
-            'team_limit' => fn () => Team::where('organization_id', $organizationId)->count(),
-        };
-
-        if ($feature === 'message_limit') {
-            return (int) Cache::remember(self::messageUsageKey($organizationId), self::MESSAGE_USAGE_TTL, $count);
-        }
-
-        return (int) $count();
+        return PlanUsage::used((int) $organizationId, $feature, $subscription);
     }
 
+    /** مفتاح عدّ رسائل الشهر الحالي المخزَّن (دقيقة). */
     public static function messageUsageKey($organizationId): string
     {
-        return 'subscription_usage:message_limit:' . (int) $organizationId;
+        $subscription = Subscription::where('organization_id', $organizationId)->first();
+
+        return PlanUsage::messageUsageKey(
+            (int) $organizationId,
+            $subscription ? PlanUsage::cycle($subscription)['start'] : now()
+        );
+    }
+
+    /**
+     * بلغت المنشأة حدّ رسائل شهرها واشتراكها فعّال؟
+     *
+     * لمنع الإرسال (EnsureMonthlyMessageLimit، الحملات، المسار المؤجَّل،
+     * استبيان التقييم). الاشتراك المنتهي له فحوصه ورسالته، فلا يُخلط بالحدّ.
+     */
+    public static function hasReachedMonthlyMessageLimit(int $organizationId): bool
+    {
+        return self::isSubscriptionActive((string) $organizationId)
+            && self::isSubscriptionFeatureLimitReached($organizationId, 'message_limit');
     }
 
     /**
@@ -644,7 +655,7 @@ class SubscriptionService
 
         $subscription = Subscription::where('organization_id', $organizationId)->first();
 
-        if (!$subscription || $subscription->valid_until < now()) {
+        if (!$subscription || $subscription->hasEnded()) {
             return 0;
         }
 
@@ -655,7 +666,17 @@ class SubscriptionService
             return (int) $limit === -1 ? null : max(0, (int) $limit);
         }
 
-        $plan = SubscriptionPlan::find($subscription->plan_id);
+        return self::planFeatureLimit(SubscriptionPlan::find($subscription->plan_id), $feature);
+    }
+
+    /**
+     * حدّ ميزة في باقة بعينها (بلا تجربة ولا انتهاء): null = بلا حدّ.
+     *
+     * featureLimit لاشتراك ساري، وPlanUsage::carryOver للباقة التي كانت سارية
+     * قبل الدفع ولو كتبت البوّابة الجديدة قبله.
+     */
+    public static function planFeatureLimit(?SubscriptionPlan $plan, string $feature): ?int
+    {
         $metadata = $plan ? (json_decode((string) $plan->metadata, true) ?: []) : [];
 
         if (!array_key_exists($feature, $metadata) || $metadata[$feature] === null || $metadata[$feature] === '') {
@@ -685,7 +706,7 @@ class SubscriptionService
         }
 
         // Check if the subscription has expired
-        if($subscription->valid_until < now()){
+        if($subscription->hasEnded()){
             return true;
         }
 
@@ -701,7 +722,7 @@ class SubscriptionService
         if (!$subscription || !$subscription->plan) {
             return false;
         }
-        if ($subscription->valid_until < now()) {
+        if ($subscription->hasEnded()) {
             return false;
         }
         $metadata = json_decode($subscription->plan->metadata, true);

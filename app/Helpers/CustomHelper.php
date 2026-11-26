@@ -51,7 +51,7 @@ class CustomHelper {
             $subscription = \App\Services\SubscriptionService::subscriptionWithPlan($orgId);
 
             // Check if subscription exists and is in trial period
-            if($subscription && $subscription->status === 'trial' && $subscription->valid_until > now()){
+            if($subscription && $subscription->status === 'trial' && !$subscription->hasEnded()){
                 return true; //Allow user to test features during trial period
             }
 

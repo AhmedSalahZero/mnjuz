@@ -6,6 +6,10 @@ use App\Helpers\WebhookHelper;
 use App\Models\Chat;
 use App\Models\ChatLog;
 use App\Models\Contact;
+use App\Models\Template;
+use App\Services\LocationRequest\ContactSharedLocation;
+use App\Services\LocationRequest\TemplateLocationButton;
+use App\Services\WhatsappService;
 use App\Services\PhoneService;
 use App\Services\SubscriptionService;
 use App\Services\ContactPlaceholderService;
@@ -64,12 +68,15 @@ class ProcessIncomingMessageJob implements ShouldQueue
             if ($chat) {
 				 // ✅ ChatLog
 				 $this->createChatLog($contact->id, $chat->id);
+
+                $this->recordSharedLocation($contact, $chat);
 				 
 				  // ✅ Ticket في job منفصل
 				  $assignedTo = ProcessTicketAssignmentJob::dispatchSync(
                     $contact->id,
                     $this->organizationId,
-                    true // isNewChat
+                    true, // isNewChat
+                    (int) $chat->id
                 );
 				
                 // ✅ Media في job منفصل (لا ينتظر)
@@ -93,8 +100,24 @@ class ProcessIncomingMessageJob implements ShouldQueue
                     $this->maybeSendWorkingHoursAwayNotice($chat, $contact);
                 }
 
-                // ✅ AutoReply في job منفصل (مع التحقق من حد الرسائل)
-                if (
+                // ضغطة زرّ «طلب الموقع» في قالب: يُرسل طلب الموقع ولا تصل
+                // الضغطة إلى الردود الآلية — الـ payload رمزٌ داخلي لا كلام عميل.
+                $locationTemplateUuid = $this->locationRequestTapTemplateUuid();
+                if ($locationTemplateUuid !== null) {
+                    if (!$isMessageLimitReached) {
+                        // تعثّرُه لا يُفشل الوظيفة: إعادتها تجد المحادثة محفوظة
+                        // فتنصرف، ويضيع بثّ الرسالة للواجهة.
+                        try {
+                            $this->sendTemplateLocationRequest($contact, $locationTemplateUuid);
+                        } catch (\Throwable $e) {
+                            Log::error('Template location request could not be sent', [
+                                'organization_id' => $this->organizationId,
+                                'contact_id' => $contact->id,
+                                'error' => $e->getMessage(),
+                            ]);
+                        }
+                    }
+                } elseif (
                     !$isMessageLimitReached
                     && $this->shouldCheckAutoReply()
                     && !WorkingHoursService::isOutsideConfiguredHours($this->organizationId)
@@ -291,10 +314,86 @@ class ProcessIncomingMessageJob implements ShouldQueue
         ]);
     }
 
+    /**
+     * موقعٌ شاركه العميل يُحفظ على جهة الاتصال (آخر موقع).
+     *
+     * فشله لا يُفشل الوظيفة: إعادة المحاولة تجد المحادثة محفوظة فتنصرف عند
+     * فحص التكرار، فيضيع معها الردّ الآلي وبثّ الرسالة للواجهة.
+     */
+    private function recordSharedLocation(Contact $contact, Chat $chat): void
+    {
+        if (($this->message['type'] ?? null) !== 'location') {
+            return;
+        }
+
+        try {
+            $location = ContactSharedLocation::fromInbound($this->message, (int) $chat->id);
+
+            if ($location !== null) {
+                ContactSharedLocation::record((int) $contact->id, $location);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Shared location could not be saved on the contact', [
+                'organization_id' => $this->organizationId,
+                'contact_id' => $contact->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /** قالب زرّ «طلب الموقع» الذي ضغطه العميل، أو null إن لم تكن ضغطته. */
+    private function locationRequestTapTemplateUuid(): ?string
+    {
+        if (($this->message['type'] ?? null) !== 'button') {
+            return null;
+        }
+
+        return TemplateLocationButton::templateUuidFromPayload($this->message['button']['payload'] ?? null);
+    }
+
+    /**
+     * رسالة طلب الموقع بعد ضغط زرّ القالب.
+     *
+     * الضغطة نفسها فتحت نافذة الـ 24 ساعة، فالرسالة التفاعلية مسموحة الآن.
+     * ولا تُربط بساعات العمل: العميل يجيب عن قالبٍ أرسله التاجر، والطلب جزءٌ
+     * منه لا محادثةٌ جديدة. وعلى طابور الردود الآلية كبقية ما يُرسل آلياً.
+     *
+     * القالب المحذوف يبقى نصّه صالحاً (withTrashed)، وما لا نجده يُجاب
+     * بالنصّ الافتراضي — بلغة القالب، فاللغة الافتراضية للتطبيق إنجليزية.
+     */
+    private function sendTemplateLocationRequest(Contact $contact, string $templateUuid): void
+    {
+        $template = Template::withTrashed()
+            ->where('uuid', $templateUuid)
+            ->where('organization_id', $this->organizationId)
+            ->first(['language', 'location_request']);
+
+        $config = $template ? TemplateLocationButton::decode($template->location_request) : null;
+        $body = trim((string) ($config['body'] ?? ''));
+
+        if ($body !== '') {
+            $body = ContactPlaceholderService::replace((int) $this->organizationId, (string) $contact->uuid, $body);
+        }
+
+        if ($body === '') {
+            $locale = $template && str_starts_with((string) $template->language, 'ar') ? 'ar' : null;
+            $body = __('Please share your location so we can reach you accurately.', [], $locale);
+        }
+
+        SendTextMessageJob::dispatch(
+            (int) $this->organizationId,
+            (string) $contact->uuid,
+            $body,
+            null,
+            WhatsappService::TYPE_LOCATION_REQUEST
+        )->onQueue('autoreplies');
+    }
+
     private function shouldCheckAutoReply()
     {
+        // location: يصل إلى خطوة «طلب الموقع» في مسار وحدها (AutoReplyService).
         return in_array($this->message['type'], [
-            'text', 'button', 'audio', 'interactive'
+            'text', 'button', 'audio', 'interactive', 'location'
         ]);
     }
 

@@ -73,6 +73,24 @@ class ProcessDelayedFlowJob implements ShouldQueue, ShouldBeUniqueUntilProcessin
                 return;
             }
 
+            // بلغت المنشأة حدّ رسائل شهرها أثناء الانتظار: الردود الآلية تقف
+            // عند الحدّ، والخطوة المؤجّلة منها. والجلسة تُنهى إن كانت ما زالت
+            // واقفة على هذا التأخير: لا يستأنفها شيء غير هذه المهمة (ولا يتقدّمها
+            // مسار إعادة التشغيل)، فيبقى العميل عالقاً بعد تصفير الحدّ. جلسةٌ
+            // غادرت التأخير (فرعٌ آخر) ليست لهذه المهمة — كـ continueDelayedFlow.
+            if (\App\Services\SubscriptionService::hasReachedMonthlyMessageLimit((int) $this->organizationId)) {
+                FlowUserData::whereKey($this->flowDataId)
+                    ->where('flow_id', $this->flowId)
+                    ->where('current_step', (string) $this->currentStep)
+                    ->delete();
+                Log::info("Delayed flow ended - monthly message limit reached", [
+                    'flow_data_id' => $this->flowDataId,
+                    'flow_id' => $this->flowId,
+                    'organization_id' => $this->organizationId,
+                ]);
+                return;
+            }
+
             // لا يُعاد ضبط الخطوة هنا: continueDelayedFlow يُكمل فقط إن كان العميل
             // ما زال واقفاً على عقدة التأخير ($currentStep).
             $flowExecutionService = new FlowExecutionService($this->organizationId);

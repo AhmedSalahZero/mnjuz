@@ -377,6 +377,10 @@ class ApiController extends Controller
         $contact->channel_username = $contact->channelUsername();
         $contact->messaging_window_hours = $window['messaging_window_hours'];
         $contact->is_messaging_window_open = $window['is_messaging_window_open'];
+        // ألغى الاشتراك في العروض؟ ومتى — كما في قائمة جهات الاتصال (ContactResource).
+        foreach (\App\Services\MarketingOptOut::payload($contact) as $key => $value) {
+            $contact->{$key} = $value;
+        }
         // استعلامٌ لا علاقة: العلاقة المحمّلة تُسلسَل صفّاً خاماً فيه token_hash.
         $contact->webchat_visitor = $contact->webchatVisitor()->first()?->agentView($maskPhones);
         if ($maskPhones) {
@@ -992,7 +996,7 @@ class ApiController extends Controller
         $rules = [
             'phone' => ['required', 'string', 'max:255', function ($attribute, $value, $fail) {
                 if (!PhoneService::isValid($value)) {
-                    $fail('The phone number is not valid.');
+                    $fail(__('The phone number is not valid.'));
                 }
             }],
             'message' => 'required|string|min:1',
@@ -1317,7 +1321,7 @@ class ApiController extends Controller
         $rules = [
             'phone' => ['required', 'string', 'max:255', function ($attribute, $value, $fail) {
                 if (!PhoneService::isValid($value)) {
-                    $fail('The phone number is not valid.');
+                    $fail(__('The phone number is not valid.'));
                 }
             }],
             'template.name' => 'required',
@@ -1407,7 +1411,7 @@ class ApiController extends Controller
         $rules = [
             'phone' => ['required', 'string', 'max:255', function ($attribute, $value, $fail) {
                 if (!PhoneService::isValid($value)) {
-                    $fail('The phone number is not valid.');
+                    $fail(__('The phone number is not valid.'));
                 }
             }],
             'template_uuid' => 'required|exists:templates,uuid',
@@ -1569,7 +1573,7 @@ class ApiController extends Controller
         $rules = [
             'phone' => ['required', 'string', 'max:255', function ($attribute, $value, $fail) {
                 if (!PhoneService::isValid($value)) {
-                    $fail('The phone number is not valid.');
+                    $fail(__('The phone number is not valid.'));
                 }
             }],
             'media_type' => 'required',
@@ -1651,7 +1655,7 @@ class ApiController extends Controller
             // أو contact_uuid لجهات القنوات الأخرى (بلا رقم).
             'phone' => ['required_without:contact_uuid', 'nullable', 'string', 'max:255', function ($attribute, $value, $fail) {
                 if ($value !== null && $value !== '' && !PhoneService::isValid($value)) {
-                    $fail('The phone number is not valid.');
+                    $fail(__('The phone number is not valid.'));
                 }
             }],
             'contact_uuid' => ['nullable', 'uuid'],
@@ -1915,7 +1919,7 @@ class ApiController extends Controller
         }
         $templates = Template::where('organization_id', $organizationId)
             ->where('deleted_at', null)
-            ->paginate($perPage, ['uuid', 'name', 'metadata', 'updated_at'], 'page', $page);
+            ->paginate($perPage, ['uuid', 'name', 'metadata', 'location_request', 'updated_at'], 'page', $page);
         return response()->json([
             'statusCode' => 200,
             'success' => true,
@@ -2465,6 +2469,8 @@ class ApiController extends Controller
                 'ticket_status' => $ticket ? $ticket->status : null,
                 'ticket_assigned_to' => $ticket ? $ticket->assigned_to : null,
                 'unread_messages_count' => $contact->unread_messages_count,
+                // آخر موقع شاركه العميل، أو null.
+                'location' => $contact->location,
                 'contact_categories' => $contact->relationLoaded('contactCategories')
                     ? $contact->contactCategories->map(fn ($c) => [
                         'id' => $c->id,
@@ -2627,6 +2633,8 @@ class ApiController extends Controller
                     'is_blocked' => $contact->is_blocked,
                     'is_favorite' => $contact->is_favorite,
                     'unread_messages_count' => (int) ($contact->unread_messages_count ?? 0),
+                    // آخر موقع شاركه العميل، أو null.
+                    'location' => $contact->location,
                     'ticket_status' => $ticket ? $ticket->status : null,
                     'ticket_assigned_to' => $ticket ? $ticket->assigned_to : null,
                     'contact_categories' => $contact->relationLoaded('contactCategories')

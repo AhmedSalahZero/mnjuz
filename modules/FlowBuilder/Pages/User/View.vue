@@ -318,6 +318,20 @@
                     </span>
                   </div>
                 </div>
+                <div
+                  class="mb-4 cursor-grab rounded-md bg-white px-4 py-3 border border-gray-200 shadow-sm hover:shadow-md transition-shadow"
+                  :draggable="true"
+                  @dragstart="handleOnDragStart($event, 'location_request')"
+                >
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-x-2 text-sm">
+                      <span>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10.143C4 5.646 7.582 2 12 2s8 3.646 8 8.143c0 4.462-2.553 9.67-6.537 11.531a3.45 3.45 0 0 1-2.926 0C6.553 19.812 4 14.605 4 10.144Z"/><circle cx="12" cy="10" r="3"/></g></svg>
+                      </span>
+                      {{ $t('Request customer location') }}
+                    </div>
+                  </div>
+                </div>
               </ScrollArea>
             </TabsContent>
             
@@ -365,7 +379,8 @@
                           <path d="M5 8h8"/>
                         </svg>
                       </span>
-                      {{ $t('Remove from Group') }}
+                      <!-- «إزالة من مجموعة» بالمفرد كان يوحي بعقدة لكل مجموعة. -->
+                      {{ $t('Opt out of marketing and leave all groups') }}
                     </div>
                     <span>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

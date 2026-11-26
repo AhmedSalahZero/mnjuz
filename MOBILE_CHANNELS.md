@@ -101,6 +101,9 @@
 | Messenger | `fb:<page>:<mid>` | `fb:1010101010:m_abc123` |
 | Instagram | `ig:<account>:<mid>` | `ig:2020202020:m_xyz` |
 | TikTok | `tt:<business>:<id>` | `tt:biz-open-id:msg-1` |
+| Web Chat | `wc:<widget>:<visitor>:…` | `wc:12:6f1c…:o01JD…` |
+
+وصيغ أخرى تصل: ضغطة زرّ في Telegram `tg:<bot>:<chat>:cb<id>`، ومعرّف أطول من 128 حرفاً `<بادئة>:<account>:h_<40 hex>`.
 
 **عامله سلسلة نصّية معتمة** — مفتاحاً للمطابقة وإزالة التكرار لا أكثر. لا تُحلّله ولا تفترض بادئة.
 
@@ -122,6 +125,8 @@
 ```
 
 **لا كود عرض جديد.** فقاعة الرسالة عندك تعمل كما هي على كل القنوات.
+
+> **تصحيح (٢٤ نوفمبر):** الشكل واحد، مع فروق صغيرة يجب أن يتحمّلها كودك: صورة أو ملصق بلا تعليق يصل `"image": null` (لا `{"caption": null}`)، ومستند Telegram قد يحمل `caption`، وميديا المحادثة المباشرة تحمل `mime_type`، وقد يصل `media_failed: true` إن فشل تنزيل الوسائط، وموقع Telegram بلا `name` ولا `address`. التفاصيل في [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).
 
 الأنواع غير المدعومة تصل `{"type": "unsupported", "errors": [...]}` كما هو الحال اليوم.
 
@@ -169,6 +174,8 @@ GET /api/v1/tickets?channel=telegram
   "media_limits": {"image": 5242880, "video": 16777216}
 }
 ```
+
+`campaigns` تعني: تُنشأ على القناة حملة جديدة الآن (`true` لواتساب وTelegram فقط).
 
 **اقرأ منه، ولا تُبرمج شروطاً على اسم القناة.** إضافة منصّة جديدة لاحقاً لن تحتاج تحديث التطبيق حينها.
 

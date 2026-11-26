@@ -34,9 +34,15 @@ The `FlowExecutionService` has been extended to:
 - **Behavior**: Checks if contact is already in group before adding
 
 ### 2. Remove from Group (`remove_from_group`)
-- **Purpose**: Removes a contact from a specified contact group
-- **Configuration**: `group_id` (required)
-- **Behavior**: Removes all group associations for the contact
+- **Label**: "Opt out of marketing and leave all groups" (إلغاء الاشتراك في العروض والإزالة من جميع المجموعات).
+- **Purpose**: The customer's "stop offers" step. One node is enough, however many groups the organization has.
+- **Configuration**: none. A `group_id` saved by old flows is ignored.
+- **Behavior** (`App\Services\MarketingOptOut::optOut`, in one transaction):
+  - Removes the contact from every live group of its organization.
+  - Sets `contacts.marketing_opted_out_at` (the first date is kept on later passes).
+  - Does the same for every live row of the same number in the organization (legacy formats such as `966…` / `+966 5…`).
+- **Effect**: campaigns skip the contact on every channel, "send to everyone" included: when logs are created, at send time, on automatic retries and on "Resend failed". A contact re-created later with the same number (new message after deletion, import) starts opted out.
+- **Undo**: the `resubscribe_marketing` action, or the button on the contact page (web `PUT /contacts/{uuid}/marketing`, mobile `PUT /api/v1/contacts/{uuid}/marketing`).
 
 ### 3. Update Contact (`update_contact`)
 - **Purpose**: Updates a contact field with the user's message
@@ -104,7 +110,7 @@ The `FlowExecutionService` has been extended to:
 - **Service**: `App\Services\Chat\ConversationHandoff`.
 
 ### 10. Resubscribe to marketing (`resubscribe_marketing`)
-- **Purpose**: Undoes `remove_from_group`'s opt-out: clears `contacts.marketing_opted_out_at`, so campaigns reach the contact again. Adding a contact to a group does **not** do this on purpose.
+- **Purpose**: Undoes `remove_from_group`'s opt-out: clears `contacts.marketing_opted_out_at` on every row of the number (deleted rows included), so campaigns reach the contact again. Adding a contact to a group does **not** do this on purpose.
 - **Configuration**: none.
 - **Use**: only after the contact asks for it, e.g. a "Resubscribe" button that follows the opt-out step.
 - **Behavior**: groups removed at opt-out are not restored (add an `add_to_group` step after it if needed). A contact that never opted out is left as is. The cleared opt-out date is written to the log (`Contact resubscribed to marketing from a flow`).
@@ -192,11 +198,13 @@ $config = [
 
 ## Testing
 
-Unit tests are available in `tests/Unit/ActionExecutionServiceTest.php` covering:
-- Add/remove from group actions
-- Contact field updates
-- Conditional action evaluation
-- Error handling for unknown action types
+Action tests:
+- `tests/Feature/MarketingOptOutTest.php` — remove from group: all groups, opt-out flag, campaign audiences, atomicity.
+- `tests/Feature/MarketingOptOutSamePersonTest.php` — same-number rows, re-created and restored contacts, chat import.
+- `tests/Feature/MarketingResubscribeTest.php` — resubscribe to marketing.
+- `tests/Feature/Campaigns/CampaignOptOutAtSendTimeTest.php` — opt-out at send time, retries and resend.
+- `tests/Feature/FlowBuilder/FlowTemplateButtonLabelTest.php` — template button taps match flows by label after payload.
+- `tests/Feature/FlowKeywordMatchingTest.php` and `tests/Unit/FlowBuilder/KeywordMatcherArabicFoldingTest.php` — keyword matching.
 
 ## Future Enhancements
 

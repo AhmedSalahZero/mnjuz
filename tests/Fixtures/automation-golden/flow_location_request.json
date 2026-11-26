@@ -1,0 +1,69 @@
+{
+    "requests": [
+        {
+            "method": "POST",
+            "uri": "https://graph.facebook.com/v20.0/2/messages",
+            "authorization": "Bearer t",
+            "body": {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": "+966500000001",
+                "type": "interactive",
+                "interactive": {
+                    "type": "location_request_message",
+                    "body": {
+                        "text": "شاركنا موقعك يا Maitha"
+                    },
+                    "action": {
+                        "name": "send_location"
+                    }
+                }
+            }
+        },
+        {
+            "method": "POST",
+            "uri": "https://graph.facebook.com/v20.0/2/messages",
+            "authorization": "Bearer t",
+            "body": {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": "+966500000001",
+                "type": "text",
+                "text": {
+                    "preview_url": true,
+                    "body": "شكراً، وصلنا موقعك"
+                }
+            }
+        }
+    ],
+    "chats": [
+        {
+            "wam_id": "wamid.FLOW-1",
+            "status": "delivered",
+            "user_id": 0,
+            "channel": "whatsapp",
+            "metadata": {
+                "text": {
+                    "body": "شاركنا موقعك يا Maitha"
+                },
+                "type": "text",
+                "location_request": true
+            },
+            "media": null
+        },
+        {
+            "wam_id": "wamid.FLOW-2",
+            "status": "delivered",
+            "user_id": 0,
+            "channel": "whatsapp",
+            "metadata": {
+                "text": {
+                    "body": "شكراً، وصلنا موقعك"
+                },
+                "type": "text"
+            },
+            "media": null
+        }
+    ],
+    "flow_logs": 2
+}
