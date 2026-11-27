@@ -128,7 +128,12 @@ const loadMoreMessages = async () => {
 			:class="item.kind === 'single' && item.chat[0].type === 'ticket' ? 'justify-center' : 'justify-end'">
 			<ChatMediaAlbum v-if="item.kind === 'album'" :messages="item.messages" :type="item.direction" />
 			<template v-else>
-			<ChatBubble v-if="item.chat[0].type === 'chat'" :content="item.chat[0].value" :type="item.chat[0].value.type" />
+			<!-- علامة ألبوم من واتساب: الصور وصلت وتظهر تحتها، فلا فقاعة خطأ. -->
+			<p v-if="item.albumMarker" class="my-1 text-xs text-slate-500"
+				:class="item.chat[0].value.type === 'outbound' ? 'ml-auto' : 'mr-auto'">
+				{{ $t('Several photos were sent; they appear below.') }}
+			</p>
+			<ChatBubble v-else-if="item.chat[0].type === 'chat'" :content="item.chat[0].value" :type="item.chat[0].value.type" />
 			<div v-if="item.chat[0].type === 'ticket'" class="py-2">
 				<div class="text-center font-light text-sm border-b border-t py-2 border-dashed border-black">
 					<div>{{ item.chat[0].value.description }}</div>

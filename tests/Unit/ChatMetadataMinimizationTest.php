@@ -109,6 +109,91 @@ class ChatMetadataMinimizationTest extends TestCase
         ], $out);
     }
 
+    // --------------------------------------------------------- unsupported
+
+    /**
+     * رسالة لم تُرسل Meta محتواها (131051). الشكل منسوخ من صفّ إنتاجي
+     * محفوظ قبل 2026-02-09 — حين كانت الحمولة تُحفظ خاماً — بأرقام مُبدَّلة.
+     *
+     * @return array<string, mixed>
+     */
+    private function unsupportedPayload(array $unsupported = ['type' => 'unknown']): array
+    {
+        return [
+            'from' => '966500000001',
+            'id' => 'wamid.HBgMOTY2NTAwMDAwMDAxFQIAEhgUQUFBQUFBQUFBQUFBQUFBQUFBQUEA',
+            'timestamp' => '1770583147',
+            'errors' => [$this->unsupportedError()],
+            'type' => 'unsupported',
+            'unsupported' => $unsupported,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function unsupportedError(): array
+    {
+        return [
+            'code' => 131051,
+            'title' => 'Message type unknown',
+            'message' => 'Message type unknown',
+            'error_data' => ['details' => 'Message type is currently not supported.'],
+        ];
+    }
+
+    /**
+     * ما تقوله Meta عمّا أرسله العميل يُحفظ في مفتاح مستقلّ على المستوى
+     * الأول. لا يُحفظ داخل `unsupported`: التطبيق يستلم اليوم
+     * `"unsupported": null`، والكائن مكانه قد يكسر نسخه القديمة.
+     */
+    public function test_unsupported_keeps_what_meta_says_the_customer_sent(): void
+    {
+        $out = ChatMetadataHelper::minimalPayloadForStorage($this->unsupportedPayload(['type' => 'video_note']));
+
+        $this->assertSame([
+            'type' => 'unsupported',
+            'errors' => [$this->unsupportedError()],
+            'unsupported_type' => 'video_note',
+        ], $out);
+    }
+
+    /** حمولة بلا كتلة unsupported (كما في أغلب الصفوف القديمة) تبقى على شكلها. */
+    public function test_unsupported_without_a_type_keeps_the_old_shape(): void
+    {
+        $payload = $this->unsupportedPayload();
+        unset($payload['unsupported']);
+
+        $this->assertSame([
+            'type' => 'unsupported',
+            'errors' => [$this->unsupportedError()],
+        ], ChatMetadataHelper::minimalPayloadForStorage($payload));
+    }
+
+    /**
+     * يُحفظ النوع نصّاً غير فارغ فقط — قيمة أخرى لا معنى لها في العرض.
+     *
+     * @dataProvider unusableUnsupportedTypes
+     */
+    public function test_an_unusable_unsupported_type_is_not_stored(mixed $unsupported): void
+    {
+        $payload = $this->unsupportedPayload();
+        $payload['unsupported'] = $unsupported;
+
+        $out = ChatMetadataHelper::minimalPayloadForStorage($payload);
+
+        $this->assertSame(['type' => 'unsupported', 'errors' => [$this->unsupportedError()]], $out);
+    }
+
+    public static function unusableUnsupportedTypes(): array
+    {
+        return [
+            'نصّ فارغ' => [['type' => '']],
+            'مصفوفة' => [['type' => ['unknown']]],
+            'رقم' => [['type' => 7]],
+            'كتلة نصّية لا مصفوفة' => ['unknown'],
+            'null' => [null],
+        ];
+    }
+
     // -------------------------------------------- ألّا ينكسر ما كان يعمل
 
     /**

@@ -87,6 +87,49 @@ class MobileChatChannelsTest extends MobileChannelsTestCase
         $this->assertSame(Channel::WHATSAPP, $v1['messages'][0]['value']['channel']);
     }
 
+    /**
+     * عقد التطبيق لرسالة لم تُرسل Meta محتواها (131051).
+     *
+     * التطبيق يستلم اليوم `"unsupported": null` (موثّق في
+     * MOBILE_CHAT_EXAMPLES.md) ويقرأ errors[0]. نوع الرسالة الذي تذكره Meta
+     * يُضاف مفتاحاً مستقلّاً، ولا يُغيّر شيئاً مما تقرؤه النسخ المنشورة.
+     */
+    public function test_sync_keeps_the_unsupported_shape_and_adds_its_type(): void
+    {
+        $error = [
+            'code' => 131051,
+            'title' => 'Message type unknown',
+            'message' => 'Message type unknown',
+            'error_data' => ['details' => 'Message type is currently not supported.'],
+        ];
+        $stored = \App\Helpers\ChatMetadataHelper::minimalPayloadForStorage([
+            'from' => '966500000123',
+            'id' => 'wamid.unsupported',
+            'timestamp' => '1770583147',
+            'errors' => [$error],
+            'type' => 'unsupported',
+            'unsupported' => ['type' => 'unknown'],
+        ]);
+
+        $contact = $this->whatsappContact(['phone' => '+966500000123']);
+        $this->message($contact, ['metadata' => json_encode($stored, JSON_UNESCAPED_UNICODE)]);
+
+        $expected = [
+            'type' => 'unsupported',
+            'errors' => [$error],
+            'unsupported_type' => 'unknown',
+            'unsupported' => null,
+        ];
+
+        $v2 = $this->getJson('/api/v1/list-messages-from-uuid-to-end-v2')->assertOk()
+            ->json('data.0.messages.0.value.metadata');
+        $this->assertSame($expected, json_decode($v2, true));
+
+        $v1 = $this->getJson('/api/v1/list-messages-from-uuid-to-end')->assertOk()
+            ->json('data.0.messages.0.value.metadata');
+        $this->assertSame($expected, json_decode($v1, true));
+    }
+
     public function test_sync_filters_by_channel_and_ignores_an_unknown_one(): void
     {
         $this->message($this->whatsappContact());

@@ -64,6 +64,40 @@ class InboundMessageCycleTest extends CycleTestCase
         $this->assertSame('أريد الاستفسار عن الطلب', $metadata['text']['body']);
     }
 
+    /**
+     * رسالة لم تُرسل Meta محتواها (131051) تُحفظ ومعها ما قالته Meta عن
+     * نوعها، فيُعرف لاحقاً ماذا أرسل العميل. والمعرّف وحقول الويب هوك الأخرى
+     * لا تُحفظ، كما في بقية الأنواع.
+     */
+    public function test_an_unsupported_message_is_stored_with_what_meta_says_it_was(): void
+    {
+        $error = [
+            'code' => 131051,
+            'title' => 'Message type unknown',
+            'message' => 'Message type unknown',
+            'error_data' => ['details' => 'Message type is currently not supported.'],
+        ];
+
+        $message = $this->textMessage([
+            'type' => 'unsupported',
+            'errors' => [$error],
+            'unsupported' => ['type' => 'unknown'],
+        ]);
+        unset($message['text']);
+
+        $this->receive($message)->assertOk();
+
+        $chat = Chat::where('organization_id', $this->organization->id)->first();
+
+        $this->assertNotNull($chat);
+        $this->assertSame('inbound', $chat->type);
+        $this->assertSame([
+            'type' => 'unsupported',
+            'errors' => [$error],
+            'unsupported_type' => 'unknown',
+        ], json_decode($chat->metadata, true));
+    }
+
     public function test_an_inbound_message_is_unread(): void
     {
         $this->receive($this->textMessage())->assertOk();

@@ -10,6 +10,7 @@
  * واحدة والتي تليها فجوة قصيرة. المستند والصوت يقطعان المجموعة كما يقطعها
  * النصّ — وهو سلوك واتساب نفسه: الألبوم صورٌ وفيديو لا مستندات.
  */
+import { isWhatsappChannel } from './unsupportedMessage.js'
 
 /** أنواع الوسائط التي تدخل الألبوم. */
 export const MEDIA_ALBUM_TYPES = ['image', 'video']
@@ -22,6 +23,14 @@ export const ALBUM_MIN_SIZE = 2
 
 /** ما يُعرض من البلاطات قبل أن يصير الباقي «+N». */
 export const ALBUM_MAX_TILES = 4
+
+/**
+ * أقصى فجوة بين رسالة واتساب «غير مدعومة» والألبوم الذي يليها لتُعدّ علامته
+ * (بالثواني). واتساب يرسل مع الصور المرسلة دفعةً رسالةً بلا محتوى (131051)
+ * قبلها، والصور نفسها تصل. في الإنتاج: 418 من 424 علامة تلتها صورتان فأكثر
+ * خلال 15 ثانية.
+ */
+export const ALBUM_MARKER_SECONDS = 15
 
 const parseMetadata = (raw) => {
     if (raw && typeof raw === 'object') {
@@ -154,8 +163,75 @@ export function groupMediaAlbums(chats) {
     }
 
     flush()
+    markAlbumPlaceholders(items)
 
     return items
+}
+
+/**
+ * علامة الألبوم: رسالة واتساب غير مدعومة يليها ألبوم من الطرف نفسه خلال
+ * ALBUM_MARKER_SECONDS. تبقى عنصراً مفرداً — لا تُخفى ولا تُضمّ — ويحمل
+ * albumMarker لتُرسم سطراً يقول إن الصور تحتها بدل فقاعة خطأ.
+ *
+ * الصورة الواحدة لا تكفي: الألبوم صورتان فأكثر، وما سوى ذلك رسالة لم يصل
+ * محتواها فعلاً، فتبقى فقاعتها التي تطلب من الموظّف مراسلة العميل.
+ *
+ * سطور التذكرة والملاحظات لا تفصل العلامة عن ألبومها: فتح التذكرة يُكتب
+ * متزامناً في الثانية نفسها بعد الرسالة، فيقع بينها وبين الصور عند إعادة
+ * التحميل. أي رسالة بينهما — نصّ أو ردّ — تقطعها.
+ */
+const markAlbumPlaceholders = (items) => {
+    items.forEach((item, index) => {
+        let nextIndex = index + 1
+
+        while (isSystemRow(items[nextIndex])) {
+            nextIndex++
+        }
+
+        const next = items[nextIndex]
+
+        if (next?.kind !== 'album') {
+            return
+        }
+
+        const entry = Array.isArray(item.chat) ? item.chat[0] : item.chat
+
+        if (isAlbumPlaceholder(entry, next)) {
+            item.albumMarker = true
+        }
+    })
+}
+
+/** سطور النظام في المحادثة: ليست رسائل، فلا تفصل علامة الألبوم عن صوره. */
+const SYSTEM_ROW_TYPES = ['ticket', 'notes']
+
+const isSystemRow = (item) => {
+    const entry = Array.isArray(item?.chat) ? item.chat[0] : item?.chat
+
+    return SYSTEM_ROW_TYPES.includes(entry?.type)
+}
+
+const isAlbumPlaceholder = (entry, album) => {
+    const value = entry?.value
+
+    if (!value || parseMetadata(value.metadata).type !== 'unsupported') {
+        return false
+    }
+
+    if (!isWhatsappChannel(value.channel) || value.type !== album.direction) {
+        return false
+    }
+
+    const sentAt = timeOf(value)
+    const albumAt = timeOf(album.messages[0])
+
+    if (sentAt === null || albumAt === null) {
+        return false
+    }
+
+    const gap = albumAt - sentAt
+
+    return gap >= 0 && gap <= ALBUM_MARKER_SECONDS
 }
 
 const keyOf = (chat, index) => {

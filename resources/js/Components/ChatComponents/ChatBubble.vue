@@ -8,6 +8,7 @@ import ImageLightbox from './ImageLightbox.vue'
 import ContactCardBubble from './ContactCardBubble.vue'
 import CarouselCardsStrip from '@/Components/Template/CarouselCardsStrip.vue'
 import { explainWhatsappError } from '@/Composables/whatsappErrors'
+import { unsupportedNotice } from '@/Composables/unsupportedMessage'
 
 const props = defineProps({
 	content: Object,
@@ -132,6 +133,9 @@ const meta = computed(() => parseMetadata(props.content?.metadata))
 
 /** نصّ الرسالة بعد التعديل. الشكل نفسه في الصفوف القديمة الخام والجديدة المقلَّصة. */
 const editedBody = () => meta.value.edit?.message?.text?.body ?? ''
+
+/** رسالة لم يُرسل واتساب محتواها: ما يقوله للموظّف ورمز الخطأ إن وُجد. */
+const unsupported = computed(() => unsupportedNotice(meta.value, props.content?.channel, props.type))
 
 const getValueByKey = (key) => {
 	const config = computed(() => usePage().props.config)
@@ -391,10 +395,10 @@ async function handleMediaDownload(event, content) {
 					</svg>
 				</span>
 				<p class="normal-case whitespace-pre-wrap">
-					{{ $t('Error code') }} : {{ meta.errors[0].code }}
+					{{ $t(unsupported.text) }}
 				</p>
-				<p class="normal-case whitespace-pre-wrap">
-					{{ meta.errors[0].error_data.details }}
+				<p v-if="unsupported.code !== null" class="text-xs text-slate-500">
+					{{ $t('Error code') }} : {{ unsupported.code }}
 				</p>
 			</div>
 			<!--Reply button formatting-->

@@ -2841,5 +2841,8 @@
     "Contact fields work in the text, for example": "يمكن استخدام حقول جهة الاتصال في النص، مثل",
     "Leave it empty to send the default text.": "اترك الحقل فارغاً لإرسال النص الافتراضي.",
     "If a flow has a Transfer to an employee step with its own message, the customer may receive both.": "إذا كان في أحد المسارات خطوة «تحويل إلى موظف» برسالة خاصة بها، فقد تصل الرسالتان إلى العميل.",
-    "Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.": "تُحتسب المحادثات المسندة إلى الموظف فقط، والرد دون إسناد لا يُحتسب. لذلك في وضعي «إيقاف» و«جميع الموظفين» لا تُرسل الرسالة إلا عندما لا يكون أحد متصلاً."
+    "Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.": "تُحتسب المحادثات المسندة إلى الموظف فقط، والرد دون إسناد لا يُحتسب. لذلك في وضعي «إيقاف» و«جميع الموظفين» لا تُرسل الرسالة إلا عندما لا يكون أحد متصلاً.",
+    "WhatsApp rejected the format of this customer message. Ask the customer to resend it or send a screenshot.": "رفض واتساب صيغة الرسالة المرسلة من العميل. اطلب من العميل إعادة إرسالها أو إرسال صورة من الشاشة.",
+    "WhatsApp did not deliver the content of this message.": "لم يُرسل واتساب محتوى هذه الرسالة.",
+    "Several photos were sent; they appear below.": "أُرسلت مجموعة صور وتظهر أدناه."
 }

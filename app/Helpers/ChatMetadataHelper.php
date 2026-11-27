@@ -109,6 +109,14 @@ class ChatMetadataHelper
                 if (!empty($message['errors'])) {
                     $out['errors'] = $message['errors'];
                 }
+                // ما تقوله Meta عمّا أرسله العميل (unknown, edit, video_note…)،
+                // ليُعرف لاحقاً سبب رسالة لم يصل محتواها. مفتاح مستقلّ لا داخل
+                // `unsupported`: التطبيق يستلم اليوم "unsupported": null، والكائن
+                // مكانه قد يكسر نسخه المنشورة.
+                $unsupportedType = $message['unsupported']['type'] ?? null;
+                if (is_string($unsupportedType) && $unsupportedType !== '') {
+                    $out['unsupported_type'] = $unsupportedType;
+                }
                 break;
 
             // الأنواع الثلاثة التالية كانت تسقط في default فتُحفظ خاماً بكل

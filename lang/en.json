@@ -2586,5 +2586,8 @@
     "Leave it empty to send the default text.": "Leave it empty to send the default text.",
     "If a flow has a Transfer to an employee step with its own message, the customer may receive both.": "If a flow has a Transfer to an employee step with its own message, the customer may receive both.",
     "Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.": "Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.",
-    "Message text": "Message text"
+    "Message text": "Message text",
+    "WhatsApp rejected the format of this customer message. Ask the customer to resend it or send a screenshot.": "WhatsApp rejected the format of this customer message. Ask the customer to resend it or send a screenshot.",
+    "WhatsApp did not deliver the content of this message.": "WhatsApp did not deliver the content of this message.",
+    "Several photos were sent; they appear below.": "Several photos were sent; they appear below."
 }
