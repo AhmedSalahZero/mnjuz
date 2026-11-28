@@ -116,6 +116,64 @@ try {
         const html = await render(Banner, { sendingAuthTemplate: true })
         ok(html.includes('animateTransform') && /<button[^>]*disabled/.test(html), 'اللافتة أثناء الإرسال: الزرّ غير معطّل أو بلا مؤشّر')
     }
+
+    // ------------------------------------------------ النافذة حسب القناة
+    //
+    // messaging_window_hours من الخادم: null بلا نافذة (تيليجرام والمحادثة المباشرة)،
+    // و48 لتيك توك، و24 لواتساب وماسنجر وإنستغرام. جملة واتساب وأزرار القوالب
+    // لمن قناته تدعم القوالب فقط (channel_capabilities.templates).
+
+    const channelContact = (hours, elapsed, templates) => ({
+        ...inboundAgo(elapsed),
+        messaging_window_hours: hours,
+        is_messaging_window_open: hours === null || elapsed < hours * HOUR,
+        channel_capabilities: { window_hours: hours, templates },
+    })
+    const WHATSAPP_ONLY = 'WhatsApp only allows template messages'
+
+    for (const [label, elapsed] of [['بلا نافذة بعد 25 ساعة', 25 * HOUR], ['بلا نافذة بعد ساعتين', 2 * HOUR]]) {
+        const html = await render(Countdown, { contact: channelContact(null, elapsed, false) })
+        ok(!html.includes('messaging-window-countdown'), `${label}: عدّاد لقناة بلا نافذة`)
+    }
+
+    {
+        const html = await render(Countdown, { contact: channelContact(48, 30 * HOUR, false) })
+        ok(html.includes('data-level="ok"'), 'تيك توك بعد 30 ساعة: ليست مفتوحة')
+        ok(html.includes('18h 0m left'), 'تيك توك بعد 30 ساعة: المتبقّي ليس 18 ساعة')
+        ok(html.includes('before the 48-hour reply window closes'), 'تيك توك: التلميح لا يذكر نافذة 48 ساعة')
+        ok(!html.includes('24-hour'), 'تيك توك: ما زال يذكر 24 ساعة')
+    }
+
+    for (const [label, hours, elapsed] of [['تيك توك مغلقة', 48, 49 * HOUR], ['ماسنجر مغلقة', 24, 25 * HOUR]]) {
+        const html = await render(Countdown, { contact: channelContact(hours, elapsed, false) })
+        ok(html.includes('data-level="closed"'), `${label}: ليست مغلقة`)
+        ok(html.includes(`${hours}-hour window closed`), `${label}: النصّ لا يذكر ${hours} ساعة`)
+        ok(html.includes(`title="The customer has not messaged in over ${hours} hours. You can reply once they message you again."`),
+            `${label}: التلميح ليس جملة القناة بلا قوالب`)
+        ok(!html.includes('WhatsApp'), `${label}: يذكر واتساب`)
+    }
+
+    {
+        const html = await render(Countdown, { contact: channelContact(24, 30 * HOUR, true) })
+        ok(html.includes('24-hour window closed') && html.includes(`title="The customer has not messaged in over 24 hours. ${WHATSAPP_ONLY}`),
+            'واتساب مغلقة: تغيّر النصّ')
+    }
+
+    {
+        const before = await render(Banner, { sendingAuthTemplate: false })
+        const whatsapp = await render(Banner, { sendingAuthTemplate: false, windowHours: 24, canUseTemplates: true })
+        ok(whatsapp === before, 'اللافتة لواتساب: تختلف عن الافتراضي')
+    }
+
+    for (const [label, hours] of [['تيك توك', 48], ['ماسنجر', 24]]) {
+        const html = await render(Banner, { sendingAuthTemplate: false, windowHours: hours, canUseTemplates: false })
+        ok(html.includes(`${hours}-hour window closed`), `اللافتة ${label}: العنوان لا يذكر ${hours} ساعة`)
+        ok(html.includes(`The customer has not messaged in over ${hours} hours. You can reply once they message you again.`),
+            `اللافتة ${label}: الشرح ليس جملة القناة بلا قوالب`)
+        ok(!html.includes('WhatsApp'), `اللافتة ${label}: تذكر واتساب`)
+        ok(!html.includes('>Templates<') && !html.includes('>Send Template<'), `اللافتة ${label}: أزرار قوالب لقناة بلا قوالب`)
+    }
+    // ترجمة النصوص في كل لغة: tests/Feature/MessagingWindowCountdownTest.
 } finally {
     rmSync(tmp, { recursive: true, force: true })
 }

@@ -15,7 +15,7 @@ import EmojiPicker from 'vue3-emoji-picker'
 import 'vue3-emoji-picker/css'
 import { toast } from 'vue3-toastify'
 import 'vue3-toastify/dist/index.css'
-import { isWindowOpen } from '@/Composables/messagingWindow'
+import { isWindowOpen, windowHoursOf } from '@/Composables/messagingWindow'
 
 const trans = useTrans()
 
@@ -1040,6 +1040,8 @@ onBeforeUnmount(() => {
 			<Chat24HourComposeBanner
 				v-if="!isInboundChatWithin24Hours"
 				:sending-auth-template="sendingAuthTemplate"
+				:window-hours="windowHoursOf(props.contact)"
+				:can-use-templates="canUseTemplates"
 				@view-template="viewTemplate()"
 				@send-auth-template="sendAuthTemplate()"
 			/>
@@ -1212,6 +1214,8 @@ onBeforeUnmount(() => {
 			<Chat24HourComposeBanner
 				v-if="!isInboundChatWithin24Hours"
 				:sending-auth-template="sendingAuthTemplate"
+				:window-hours="windowHoursOf(props.contact)"
+				:can-use-templates="canUseTemplates"
 				@view-template="viewTemplate()"
 				@send-auth-template="sendAuthTemplate()"
 			/>

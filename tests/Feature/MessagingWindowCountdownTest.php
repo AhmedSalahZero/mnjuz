@@ -25,6 +25,11 @@ class MessagingWindowCountdownTest extends TestCase
         '24-hour window closed',
         '{hours} hours and {minutes} minutes left before the 24-hour reply window closes',
         'The customer has not messaged in over 24 hours. WhatsApp only allows template messages until they reply.',
+        // مدّة نافذة القناة (تيك توك 48) وقناة بلا قوالب. القديمة أعلاه تبقى
+        // لصفحة فُتحت قبل النشر: كودها القديم يطلبها من الترجمات الجديدة.
+        '{hours}-hour window closed',
+        '{hours} hours and {minutes} minutes left before the {window}-hour reply window closes',
+        'The customer has not messaged in over {hours} hours. You can reply once they message you again.',
     ];
 
     private function source(string $path): string
@@ -251,17 +256,22 @@ class MessagingWindowCountdownTest extends TestCase
         }
     }
 
-    /** الأرقام تُمرَّر بأسماء {hours}/{minutes} — ترجمة تُسقط أحدها تعرض نصّاً ناقصاً. */
+    /** الأرقام تُمرَّر بأسماء {hours}/{minutes}/{window} — ترجمة تُسقط أحدها تعرض نصّاً ناقصاً. */
     public function test_every_translation_keeps_its_placeholders(): void
     {
+        $placeholders = function (string $text): array {
+            preg_match_all('/\{(\w+)\}/', $text, $matches);
+            $names = array_unique($matches[1]);
+            sort($names);
+
+            return $names;
+        };
+
         foreach (array_keys(self::languages()) as $language) {
             $translations = json_decode(file_get_contents(base_path("lang/{$language}.json")), true);
 
             foreach (self::KEYS as $key) {
-                if (str_contains($key, '{hours}')) {
-                    $this->assertStringContainsString('{hours}', $translations[$key], "{$language}: {$key}");
-                    $this->assertStringContainsString('{minutes}', $translations[$key], "{$language}: {$key}");
-                }
+                $this->assertSame($placeholders($key), $placeholders($translations[$key] ?? ''), "{$language}: {$key}");
             }
         }
     }

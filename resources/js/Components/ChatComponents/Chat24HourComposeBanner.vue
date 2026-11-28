@@ -1,12 +1,29 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { useTrans } from '@/Composables/useTrans'
+import { WINDOW_HOURS, closedWindowText } from '@/Composables/messagingWindow'
+
+const props = defineProps({
 	sendingAuthTemplate: {
 		type: Boolean,
 		default: false,
 	},
+	// مدّة نافذة قناة الجهة (windowHoursOf). الافتراضي واتساب كما كان.
+	windowHours: {
+		type: Number,
+		default: WINDOW_HOURS,
+	},
+	// channel_capabilities.templates: بلا قوالب لا جملة واتساب ولا زرّا القوالب.
+	canUseTemplates: {
+		type: Boolean,
+		default: true,
+	},
 })
 
 defineEmits(['viewTemplate', 'sendAuthTemplate'])
+
+const trans = useTrans()
+const text = computed(() => closedWindowText(trans, props.windowHours, props.canUseTemplates))
 </script>
 
 <template>
@@ -23,13 +40,13 @@ defineEmits(['viewTemplate', 'sendAuthTemplate'])
 				</svg>
 			</span>
 			<div class="min-w-0">
-				<p class="text-sm font-semibold text-gray-900">{{ $t('24-hour window closed') }}</p>
+				<p class="text-sm font-semibold text-gray-900">{{ text.title }}</p>
 				<p class="mt-0.5 text-sm leading-relaxed text-gray-600">
-					{{ $t('The customer has not messaged in over 24 hours. WhatsApp only allows template messages until they reply.') }}
+					{{ text.reason }}
 				</p>
 			</div>
 		</div>
-		<div class="ms-auto flex shrink-0 flex-wrap items-center gap-2">
+		<div v-if="canUseTemplates" class="ms-auto flex shrink-0 flex-wrap items-center gap-2">
 			<button type="button"
 				class="flex items-center justify-center gap-2 rounded-md border border-[#16332E]/35 bg-white px-4 py-2 text-sm font-medium text-[#16332E] shadow-sm transition-colors hover:bg-white/90"
 				@click="$emit('viewTemplate')">

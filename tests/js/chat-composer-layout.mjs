@@ -12,13 +12,16 @@
  * - تسجيل صوتي بلا نصّ لا يُرسَل (الخروج المبكر في sendMessage).
  * - بعد أول تسجيل كانت كل رسالة نصية تُتبَع بـ POST صوتي فارغ.
  *
+ * ونافذة الرد حسب القناة (messaging_window_hours من الخادم): تيليجرام والمحادثة
+ * المباشرة بلا نافذة، وتيك توك 48 ساعة، والقناة بلا قوالب لا ترى أزرارها.
+ *
  * المكوّن الحقيقي مبنيّ بـ Vite مع Tailwind المشروع؛ المستبدَل فقط: axios
  * (يسجّل الطلبات)، والمسجّل الصوتي (mp3 وهمي)، وusePage.
  *
  * يُشغَّل من جذر المشروع: node tests/js/chat-composer-layout.mjs
  * يحتاج Chrome (CHROME_PATH أو /usr/bin/google-chrome). بدونه يخرج بالرمز 3.
  */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -89,14 +92,14 @@ writeFileSync(join(tmp, 'Harness.vue'), `
 <script setup>
 import ChatForm from '@/Components/ChatComponents/ChatForm.vue'
 
-defineProps(['simpleForm', 'alwaysWideComposer'])
+defineProps(['simpleForm', 'alwaysWideComposer', 'contact'])
 
-const contact = { uuid: 'contact-1', is_blocked: false, is_messaging_window_open: true, channel_capabilities: {} }
+const DEFAULT_CONTACT = { uuid: 'contact-1', is_blocked: false, is_messaging_window_open: true, channel_capabilities: {} }
 const onViewTemplate = () => window.__events.push('viewTemplate')
 </script>
 <template>
   <div id="pane" style="max-width:900px;margin:24px auto">
-    <ChatForm :contact="contact" :simpleForm="simpleForm" :alwaysWideComposer="alwaysWideComposer" :chatLimitReached="false" @viewTemplate="onViewTemplate" />
+    <ChatForm :contact="contact ?? DEFAULT_CONTACT" :simpleForm="simpleForm" :alwaysWideComposer="alwaysWideComposer" :chatLimitReached="false" @viewTemplate="onViewTemplate" />
   </div>
 </template>
 `)
@@ -109,8 +112,8 @@ import Harness from './Harness.vue'
 
 window.__requests = []
 window.__events = []
-window.__mount = (props) => {
-    const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: {} } })
+window.__mount = (props, messages = {}) => {
+    const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: messages } })
     createApp(Harness, props).use(i18n).mount('#host')
 }
 `)
@@ -177,14 +180,14 @@ const AI_OFF_WIDE = { simpleForm: true, alwaysWideComposer: true }
 const AI_ON = { simpleForm: false, alwaysWideComposer: false }
 const AI_ON_WIDE = { simpleForm: false, alwaysWideComposer: true }
 
-const open = async (viewport, props) => {
+const open = async (viewport, props, messages = {}) => {
     const page = await browser.newPage()
     await page.setViewport(viewport)
     page.errors = []
     page.on('pageerror', (e) => page.errors.push(e.message))
     page.on('console', (m) => m.type() === 'error' && page.errors.push(m.text()))
     await page.goto(origin, { waitUntil: 'load' })
-    await page.evaluate((p) => window.__mount(p), props)
+    await page.evaluate((p, m) => window.__mount(p, m), props, messages)
     await page.waitForSelector('textarea')
     return page
 }
@@ -415,6 +418,110 @@ try {
 
         ok(page.errors.length === 0, `AI on: page errors: ${page.errors.join('; ')}`)
         await page.close()
+    }
+
+    // ── نافذة الرد حسب القناة، والجهة كما يرسلها ChatService::contactPayloadForChatView ──
+    //
+    // كانت الواجهة تحسب 24 ساعة من آخر رسالة واردة على كل قناة: تقفل حقل الكتابة
+    // في تيليجرام والمحادثة المباشرة (بلا نافذة) بعد يوم، وفي تيك توك (48 ساعة)
+    // قبل موعده، وتعرض جملة واتساب وأزرار القوالب لقناة بلا قوالب.
+    {
+        const en = JSON.parse(readFileSync(resolve(root, 'lang/en.json'), 'utf8'))
+        const messages = Object.fromEntries([
+            '24-hour window closed',
+            '{hours}-hour window closed',
+            'The customer has not messaged in over 24 hours. WhatsApp only allows template messages until they reply.',
+            'The customer has not messaged in over {hours} hours. You can reply once they message you again.',
+        ].filter((key) => key in en).map((key) => [key, en[key]]))
+
+        // ما يقرؤه ChatForm من القدرات، بقيم الـ drivers.
+        const CHANNELS = {
+            whatsapp: { hours: 24, caps: { window_hours: 24, templates: true, location: true, location_request: true } },
+            telegram: { hours: null, caps: { window_hours: null, templates: false, location: true, location_request: false } },
+            webchat: { hours: null, caps: { window_hours: null, templates: false, location: false, location_request: false } },
+            tiktok: { hours: 48, caps: { window_hours: 48, templates: false, location: false, location_request: false } },
+            messenger: { hours: 24, caps: { window_hours: 24, templates: false, location: false, location_request: false } },
+        }
+
+        // نفس مفاتيح MessagingWindowHelper::payloadForContact وصيغها.
+        const contactOf = (channel, hoursAgo) => {
+            const { hours, caps } = CHANNELS[channel]
+            const iso = new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, '+00:00')
+            return {
+                uuid: `contact-${channel}`,
+                is_blocked: false,
+                channel,
+                last_inbound_chat_created_at: iso.slice(0, 19).replace('T', ' '),
+                last_inbound_chat_created_at_iso: iso,
+                last_inbound_chat: { created_at: iso, created_at_iso: iso },
+                is_messaging_window_open: hours === null || hoursAgo < hours,
+                messaging_window_hours: hours,
+                channel_capabilities: caps,
+            }
+        }
+
+        const windowState = (page) => page.evaluate(() => {
+            const textarea = document.querySelector('textarea')
+            const title = [...document.querySelectorAll('p')].find((p) => p.textContent.trim().endsWith('window closed'))
+            const banner = title?.closest('[class*="bg-red-50"]')
+            return {
+                writable: !!textarea && textarea.offsetParent !== null && !textarea.disabled,
+                title: title ? title.textContent.trim() : null,
+                text: banner ? banner.textContent.replace(/\s+/g, ' ').trim() : '',
+                buttons: banner ? [...banner.querySelectorAll('button')].map((b) => b.textContent.trim()) : [],
+            }
+        })
+
+        // [الحالة، القناة، كتب العميل منذ كم ساعة، هل يُكتب، عنوان الشريط، شريط واتساب بقوالبه؟]
+        const CASES = [
+            ['telegram 25h', 'telegram', 25, true],
+            ['telegram 10 days', 'telegram', 240, true],
+            ['web chat 25h', 'webchat', 25, true],
+            ['tiktok 30h', 'tiktok', 30, true],
+            ['tiktok 49h', 'tiktok', 49, false, '48-hour window closed', false],
+            ['messenger 25h', 'messenger', 25, false, '24-hour window closed', false],
+            ['telegram 2h', 'telegram', 2, true],
+            ['whatsapp 25h', 'whatsapp', 25, false, '24-hour window closed', true],
+            ['whatsapp 23h', 'whatsapp', 23, true],
+        ]
+
+        // الشريط في موضعين من ChatForm: الصندوق الصغير والكبير.
+        for (const [layout, props] of [['small', AI_OFF], ['large', AI_OFF_WIDE]]) {
+            for (const [name, channel, hoursAgo, writable, title, whatsappBanner] of CASES) {
+                const label = `window ${layout}, ${name}`
+                const contact = contactOf(channel, hoursAgo)
+                const page = await open(DESKTOP, { ...props, contact }, messages)
+                await settle()
+                const state = await windowState(page)
+
+                if (process.env.CHAT_COMPOSER_SHOTS) {
+                    await page.screenshot({ path: join(process.env.CHAT_COMPOSER_SHOTS, `${layout}-${name.replace(/\s+/g, '-')}.png`) })
+                }
+
+                ok(state.writable === writable, `${label}: textarea writable=${state.writable}, expected ${writable}`)
+
+                if (writable) {
+                    ok(state.title === null, `${label}: closed-window banner shown: "${state.title}"`)
+                    await page.type('textarea', `reply ${name}`)
+                    await page.keyboard.press('Enter')
+                    await settle()
+                    const posts = await chatPosts(page)
+                    ok(posts.length === 1 && posts[0].fields.message === `reply ${name}` && posts[0].fields.uuid === contact.uuid,
+                        `${label}: expected one POST /chats with the reply, got ${JSON.stringify(posts)}`)
+                } else {
+                    ok(state.title === title, `${label}: banner title "${state.title}", expected "${title}"`)
+                    ok(state.text.includes(`over ${CHANNELS[channel].hours} hours`), `${label}: banner does not say the channel hours: "${state.text}"`)
+                    ok(state.text.includes('WhatsApp') === whatsappBanner, `${label}: WhatsApp sentence shown=${!whatsappBanner}: "${state.text}"`)
+                    for (const button of ['Templates', 'Send Template']) {
+                        ok(state.buttons.includes(button) === whatsappBanner,
+                            `${label}: "${button}" in the banner=${!whatsappBanner}, buttons ${JSON.stringify(state.buttons)}`)
+                    }
+                }
+
+                ok(page.errors.length === 0, `${label}: page errors: ${page.errors.join('; ')}`)
+                await page.close()
+            }
+        }
     }
 } finally {
     await browser.close()

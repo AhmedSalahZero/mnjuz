@@ -12,6 +12,8 @@ import {
     windowRemaining,
     isWindowOpen,
 } from '../../resources/js/Composables/messagingWindow.js'
+// الدوال الجديدة من الوحدة كاملةً: غيابها فحصٌ فاشل لا خطأ استيراد يوقف الملف.
+import * as messagingWindow from '../../resources/js/Composables/messagingWindow.js'
 
 let checks = 0
 const fail = []
@@ -144,6 +146,88 @@ for (const elapsed of [0, MIN, HOUR, 12 * HOUR, 24 * HOUR - MIN, 24 * HOUR, 25 *
         windowRemaining(lastInboundOf(contact), NOW).open,
         `العدّاد وحقل الكتابة يتّفقان عند مرور ${elapsed / MIN} دقيقة`,
     )
+}
+
+// ------------------------------------------------ مدّة النافذة حسب القناة
+//
+// الخادم يرسل messaging_window_hours: 24 لواتساب وماسنجر وإنستغرام، و48 لتيك توك،
+// و null لتيليجرام والمحادثة المباشرة (بلا نافذة). كانت الواجهة تحسب 24 دائماً.
+
+const { windowHoursOf, hasMessagingWindow } = messagingWindow
+ok(typeof windowHoursOf === 'function', 'windowHoursOf غير موجودة')
+ok(typeof hasMessagingWindow === 'function', 'hasMessagingWindow غير موجودة')
+
+// الجهة كما يرسلها MessagingWindowHelper::payloadForContact
+const withWindow = (hours, elapsed) => ({
+    last_inbound_chat_created_at_iso: ago(elapsed),
+    is_messaging_window_open: hours === null || elapsed < hours * HOUR,
+    messaging_window_hours: hours,
+})
+
+// بلا نافذة
+ok(isWindowOpen(withWindow(null, 25 * HOUR), NOW), 'بلا نافذة: بعد 25 ساعة مفتوحة')
+ok(isWindowOpen(withWindow(null, 240 * HOUR), NOW), 'بلا نافذة: بعد 10 أيام مفتوحة')
+ok(isWindowOpen({ messaging_window_hours: null }, NOW), 'بلا نافذة ولا رسالة واردة: مفتوحة')
+
+// 48 ساعة
+ok(isWindowOpen(withWindow(48, 30 * HOUR), NOW), '48 ساعة: بعد 30 ساعة مفتوحة')
+ok(isWindowOpen(withWindow(48, 48 * HOUR - 1), NOW), '48 ساعة: قبل الإغلاق بجزء من الثانية مفتوحة')
+ok(!isWindowOpen(withWindow(48, 48 * HOUR), NOW), '48 ساعة: عند 48 بالضبط مغلقة')
+
+{
+    const r = windowRemaining(ago(30 * HOUR), NOW, 48)
+    ok(r.open, '48 ساعة بعد 30: مفتوحة')
+    is(r.hours, 18, '48 ساعة بعد 30: 18 ساعة متبقّية')
+    is(r.minutes, 0, 'و0 دقيقة')
+    is(r.fraction, 18 / 48, 'والحلقة نسبةً من 48 لا من 24')
+    is(r.level, 'ok', 'ومستوى عادي')
+}
+
+is(windowRemaining(ago(47 * HOUR), NOW, 48).level, 'critical', '48 ساعة: عند ساعة متبقّية حرج')
+ok(!windowRemaining(ago(48 * HOUR), NOW, 48).open, '48 ساعة: عند 48 مغلقة')
+
+{
+    const r = windowRemaining(new Date(NOW + 5 * MIN).toISOString(), NOW, 48)
+    is(r.hours, 48, 'رسالة في المستقبل: لا تزيد على 48')
+    is(r.remainingMs, 48 * HOUR, 'والمتبقّي النافذة كاملة')
+}
+
+// 24 صريحة، وكل قيمة غير صالحة: 24 كما كانت
+ok(!isWindowOpen(withWindow(24, 25 * HOUR), NOW), '24 صريحة: بعد 25 ساعة مغلقة')
+ok(isWindowOpen(withWindow(24, 23 * HOUR), NOW), '24 صريحة: بعد 23 ساعة مفتوحة')
+
+for (const bad of ['absent', undefined, 0, -5, '48', 1.5, NaN]) {
+    const at = (elapsed) => {
+        const contact = { last_inbound_chat_created_at_iso: ago(elapsed) }
+        if (bad !== 'absent') contact.messaging_window_hours = bad
+        return contact
+    }
+    ok(!isWindowOpen(at(25 * HOUR), NOW), `قيمة ${String(bad)}: تُحسب 24، بعد 25 ساعة مغلقة`)
+    ok(isWindowOpen(at(23 * HOUR), NOW), `قيمة ${String(bad)}: تُحسب 24، بعد 23 ساعة مفتوحة`)
+}
+
+if (typeof windowHoursOf === 'function' && typeof hasMessagingWindow === 'function') {
+    is(windowHoursOf({ messaging_window_hours: null }), null, 'windowHoursOf: null يبقى null')
+    is(windowHoursOf({ messaging_window_hours: 48 }), 48, 'windowHoursOf: 48')
+    is(windowHoursOf({ messaging_window_hours: 24 }), 24, 'windowHoursOf: 24')
+    is(windowHoursOf({}), 24, 'windowHoursOf: بلا المفتاح 24')
+    is(windowHoursOf(null), 24, 'windowHoursOf: محادثة null 24')
+    is(windowHoursOf({ messaging_window_hours: '48' }), 24, 'windowHoursOf: نصّ لا رقم 24')
+
+    is(hasMessagingWindow({ messaging_window_hours: null }), false, 'hasMessagingWindow: null بلا نافذة')
+    is(hasMessagingWindow({ messaging_window_hours: 48 }), true, 'hasMessagingWindow: 48')
+    is(hasMessagingWindow({}), true, 'hasMessagingWindow: بلا المفتاح نافذة 24')
+    is(hasMessagingWindow(null), true, 'hasMessagingWindow: محادثة null')
+
+    // العدّاد وحقل الكتابة يتّفقان على 48 ساعة أيضاً
+    for (const elapsed of [0, 30 * HOUR, 48 * HOUR - MIN, 48 * HOUR, 49 * HOUR]) {
+        const contact = withWindow(48, elapsed)
+        is(
+            isWindowOpen(contact, NOW),
+            windowRemaining(lastInboundOf(contact), NOW, windowHoursOf(contact)).open,
+            `48 ساعة: العدّاد وحقل الكتابة يتّفقان عند مرور ${elapsed / MIN} دقيقة`,
+        )
+    }
 }
 
 if (fail.length) {

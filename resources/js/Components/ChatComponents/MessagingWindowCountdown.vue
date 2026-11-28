@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useTrans } from '@/Composables/useTrans'
-import { lastInboundOf, windowRemaining } from '@/Composables/messagingWindow'
+import { closedWindowText, hasMessagingWindow, lastInboundOf, windowHoursOf, windowRemaining } from '@/Composables/messagingWindow'
 
 const props = defineProps({
 	contact: { type: Object, default: null },
@@ -27,25 +27,34 @@ onBeforeUnmount(() => {
 	if (timer) clearInterval(timer)
 })
 
+// تيليجرام والمحادثة المباشرة بلا نافذة: لا عدّاد أصلاً.
+const hasWindow = computed(() => hasMessagingWindow(props.contact))
+const windowHours = computed(() => windowHoursOf(props.contact))
+// القاعدة نفسها في ChatForm (canUseTemplates): القدرات الغائبة = واتساب كما كان.
+const canUseTemplates = computed(() => props.contact?.channel_capabilities?.templates !== false)
+
 // computed على الـ prop نفسه: تبديل المحادثة أو وصول رسالة واردة جديدة
 // (Index.vue يحدّث الحقل) يعيدان الحساب بلا أي ربط إضافي.
-const remaining = computed(() => windowRemaining(lastInboundOf(props.contact), now.value))
+const remaining = computed(() => windowRemaining(lastInboundOf(props.contact), now.value, windowHours.value))
+
+const closedText = computed(() => closedWindowText(trans, windowHours.value, canUseTemplates.value))
 
 const pad = (n) => String(n).padStart(2, '0')
 
 const shortLabel = computed(() =>
 	remaining.value.open
 		? trans('{hours}h {minutes}m left', { hours: remaining.value.hours, minutes: remaining.value.minutes })
-		: trans('24-hour window closed'),
+		: closedText.value.title,
 )
 
 const fullLabel = computed(() =>
 	remaining.value.open
-		? trans('{hours} hours and {minutes} minutes left before the 24-hour reply window closes', {
+		? trans('{hours} hours and {minutes} minutes left before the {window}-hour reply window closes', {
 			hours: remaining.value.hours,
 			minutes: remaining.value.minutes,
+			window: windowHours.value,
 		})
-		: trans('The customer has not messaged in over 24 hours. WhatsApp only allows template messages until they reply.'),
+		: closedText.value.reason,
 )
 
 // الحالة المغلقة شارة حمراء بقفل لا حلقة رمادية: الرمادي بدا معطّلاً أو جارِي التحميل
@@ -63,7 +72,7 @@ const dash = computed(() => `${remaining.value.fraction * CIRCUMFERENCE} ${CIRCU
 </script>
 
 <template>
-	<div class="inline-flex h-8 shrink-0 items-center gap-x-1.5 rounded-full px-2 ring-1 ring-inset xl:pe-3"
+	<div v-if="hasWindow" class="inline-flex h-8 shrink-0 items-center gap-x-1.5 rounded-full px-2 ring-1 ring-inset xl:pe-3"
 		:class="pillClass" role="timer" :title="fullLabel" :aria-label="fullLabel"
 		data-testid="messaging-window-countdown" :data-level="remaining.level">
 		<svg v-if="remaining.open" class="hidden xl:block w-4 h-4 shrink-0 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
