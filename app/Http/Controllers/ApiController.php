@@ -28,6 +28,8 @@ use App\Models\Shortcut;
 use App\Models\Template;
 use App\Models\User;
 use App\Services\ChatService;
+use App\Services\Chat\ReplyGuard;
+use App\Services\Chat\ReplyRefusal;
 use App\Services\ContactService;
 use App\Services\MediaService;
 use App\Services\PhoneService;
@@ -383,6 +385,9 @@ class ApiController extends Controller
         }
         // استعلامٌ لا علاقة: العلاقة المحمّلة تُسلسَل صفّاً خاماً فيه token_hash.
         $contact->webchat_visitor = $contact->webchatVisitor()->first()?->agentView($maskPhones);
+        // هل يرسل هذا الموظف فيها؟ («أول من يرد يستلم المحادثة») ومن يكتب فيها
+        // الآن («منع ردّين في الوقت نفسه») — إضافيّ.
+        $contact->reply_state = $this->mobileReplyState($contact, $chatTicket, $request, $organizationId);
         if ($maskPhones) {
             $contact->encryptPhoneNumber(true);
         }
@@ -1044,7 +1049,17 @@ class ApiController extends Controller
         // الرسالة باسم الموظف حين تأتي من التطبيق، و0 من مفتاح الـ API (لا موظف
         // وراءها). كانت 0 دائماً، فغاب ما يرسله الموظف من التطبيق عن «الرسائل
         // المرسلة» و«أول زمن استجابة» في صفحة الأداء.
-        $message = $this->whatsappService->sendMessage($contact->uuid, $request->message, (int) ($request->user()?->id ?? 0), $type, $request->buttons, $header, $request->footer);
+        // «أول من يرد يستلم المحادثة» على هذا الباب أيضاً: التطبيق يرسل لواتساب
+        // بالرقم من هنا لا من ChatService. مفتاح الـ API (بلا مستخدم) يمرّ كما كان.
+        $message = app(ReplyGuard::class)->send(
+            $contact,
+            $request->user(),
+            fn () => $this->whatsappService->sendMessage($contact->uuid, $request->message, (int) ($request->user()?->id ?? 0), $type, $request->buttons, $header, $request->footer)
+        );
+
+        if ($message instanceof ReplyRefusal) {
+            return $message->apiResponse();
+        }
 
         // مسار التطبيق لا يمرّ بـ ChatService، فلولا هذا السطر لغاب كل ما يرسله
         // الموظفون من الموبايل عن سجلّ النشاط — وهو المسار الأكثر استعمالاً.
@@ -1066,11 +1081,21 @@ class ApiController extends Controller
                 'phone' => $contact->phone,
             ];
         }
-        
+
+        // success يقول هل قبلت Meta الرسالة. الرسالة التي تُرسل في الخلفية (من
+        // التطبيق، أو مع tempMessageId في الطلب) لم تصل Meta بعد، فتبقى
+        // success=true كما كانت. الـ HTTP 200 و data كما هما.
+        $queued = $message === null;
+        $sent = $queued || ($message->success ?? null) === true;
+
         return response()->json([
             'statusCode' => 200,
-            'success' => true,
-            'message' => $message === null ? __('Message queued for sending.') : null,
+            'success' => $sent,
+            'message' => match (true) {
+                $queued => __('Message queued for sending.'),
+                $sent => null,
+                default => $message->message ?? $message->data->error->message ?? __('Message could not be sent.'),
+            },
             'data' => $data,
         ], 200);
     }
@@ -1127,6 +1152,10 @@ class ApiController extends Controller
             ])
         );
 
+        if ($refusal = $this->replyRefusalFrom($result)) {
+            return $refusal;
+        }
+
         if ($result instanceof \Illuminate\Http\JsonResponse) {
             $status = $result->status() >= 400 ? $result->status() : 422;
 
@@ -1148,6 +1177,40 @@ class ApiController extends Controller
                 'message_id' => $result->data->messages[0]->id ?? null,
             ],
         ], 200);
+    }
+
+    /** @return array<string, mixed> انظر ConversationOwnership::replyState. */
+    private function mobileReplyState(Contact $contact, ?ChatTicket $ticket, Request $request, int $organizationId): array
+    {
+        $organization = Organization::find($organizationId);
+        $assignedTo = $ticket && $ticket->is_latest && $ticket->assigned_to !== null ? (int) $ticket->assigned_to : null;
+        // الاسم وحده: تحميل العلاقة كان سيُضيف كائن المستخدم إلى chat_ticket في الردّ.
+        $assignee = $assignedTo !== null ? User::withTrashed()->find($assignedTo, ['id', 'first_name', 'last_name']) : null;
+        $viewerId = (int) $request->user()->id;
+
+        return \App\Services\Chat\ConversationOwnership::replyState(
+            $organization,
+            $assignedTo,
+            $assignee ? ($assignee->first_name ?? '') . ' ' . ($assignee->last_name ?? '') : null,
+            $viewerId,
+            \App\Services\Chat\ConversationOwnership::roleOf($organizationId, $viewerId)
+        ) + app(\App\Services\Chat\ReplyLock::class)->state($organization, (int) $contact->id);
+    }
+
+    /**
+     * رفض «المحادثة مع زميل» أو «زميل يكتب الآن» كما أرجعه ChatService (شكل
+     * الويب) ⇒ شكل التطبيق.
+     *
+     * المحوّلات أدناه كانت تجعل كل خطأ 422 برسالته وحدها؛ الرفض يبقى 409 ومعه
+     * code ومن يحمل المحادثة أو يكتب فيها، ليعرض التطبيق القفل لا خطأً عاماً.
+     */
+    private function replyRefusalFrom(mixed $result): ?\Illuminate\Http\JsonResponse
+    {
+        if (!$result instanceof \Illuminate\Http\JsonResponse) {
+            return null;
+        }
+
+        return ReplyRefusal::fromArray($result->getData(true))?->apiResponse();
     }
 
     /** انظر Contact::mobileMasksPhonesFor — config chat.mobile_agent_restrictions. */
@@ -1361,12 +1424,21 @@ class ApiController extends Controller
 
         $this->initializeWhatsappService($organizationId);
         $responseObject = $this->whatsappService->sendTemplateMessage($contact->uuid, $request->template, 0, null, null, $sendByQueue);
-        $this->logMobileActivity(ActivityLogger::TEMPLATE_SENT, $contact, ['template' => $request->template], (int) $organizationId);
+        $sent = ($responseObject->success ?? null) === true;
 
+        // «أرسل قالباً» في سجل النشاط للقالب الذي خرج فقط.
+        if ($sent) {
+            $this->logMobileActivity(ActivityLogger::TEMPLATE_SENT, $contact, ['template' => $request->template], (int) $organizationId);
+        }
+
+        // success و message يقولان هل قبلت Meta القالب. الـ HTTP 200 و data كما
+        // كانا، فمن يقرأ data.success اليوم لا يتغير عليه شيء.
         return response()->json([
             'statusCode' => 200,
-            'success' => true,
-            'message' => __('Template sent successfully'),
+            'success' => $sent,
+            'message' => $sent
+                ? __('Template sent successfully')
+                : ($responseObject->message ?? $responseObject->data->error->message ?? __('Message could not be sent.')),
             'data' => $responseObject
         ], 200);
     }
@@ -1474,7 +1546,17 @@ class ApiController extends Controller
 
         // Extract the UUID of the contact
         $this->initializeWhatsappService($organizationId);
-        $responseObject = $this->whatsappService->sendTemplateMessage($contact->uuid, $request->template, (int) $request->user()->id, null, null, $sendByQueue);
+        // القالب ردٌّ أيضاً (التطبيق، وقالب التوثيق من الويب والتطبيق).
+        $responseObject = app(ReplyGuard::class)->send(
+            $contact,
+            $request->user(),
+            fn () => $this->whatsappService->sendTemplateMessage($contact->uuid, $request->template, (int) $request->user()->id, null, null, $sendByQueue)
+        );
+
+        if ($responseObject instanceof ReplyRefusal) {
+            return $responseObject->apiResponse();
+        }
+
         $this->logMobileActivity(ActivityLogger::TEMPLATE_SENT, $contact, ['template' => $request->template], (int) $organizationId);
 
         return response()->json([
@@ -1625,12 +1707,16 @@ class ApiController extends Controller
             'amazon',
             $caption
         );
-        
-        return response()->json([
-            'statusCode' => 200,
-            'success' => true,
-            'data' => $message
-        ], 200);
+
+        // success يقول هل قبلت Meta الملف، ومع الرفض تحمل message السبب. الـ
+        // HTTP 200 و data كما هما، والرد الناجح لم يتغير.
+        $sent = ($message->success ?? null) === true;
+        $response = ['statusCode' => 200, 'success' => $sent, 'data' => $message];
+        if (!$sent) {
+            $response['message'] = $message->message ?? $message->data->error->message ?? __('Message could not be sent.');
+        }
+
+        return response()->json($response, 200);
     }
 
     /**
@@ -1767,6 +1853,10 @@ class ApiController extends Controller
         $chatRequest = Request::createFrom($request);
 
         $batch = (new ChatService($organizationId))->sendMessage($chatRequest);
+
+        if ($refusal = $this->replyRefusalFrom($batch)) {
+            return $refusal;
+        }
 
         // المسار المشترك يردّ بشكل الويب؛ نُخرج شكل التطبيق ونُبقي سببه إن رفض.
         $batchData = $batch instanceof \Illuminate\Http\JsonResponse
@@ -2844,6 +2934,11 @@ class ApiController extends Controller
             return MessagingWindowHelper::closedWindowApiJsonResponse($contact);
         }
 
+        // المحادثة مع زميل: بشكل التطبيق هنا، والخدمة تستلم أو ترفض عند الإرسال.
+        if ($contact && ($refusal = app(ReplyGuard::class)->check($contact, $request->user()))) {
+            return $refusal->apiResponse();
+        }
+
         return (new ChatService($organizationId))->requestLocation(
             (string) $request->input('uuid'),
             (string) $request->input('body'),
@@ -2894,6 +2989,10 @@ class ApiController extends Controller
 
         if ($contact && !MessagingWindowHelper::isMessagingWindowOpen($contact)) {
             return MessagingWindowHelper::closedWindowApiJsonResponse($contact);
+        }
+
+        if ($contact && ($refusal = app(ReplyGuard::class)->check($contact, $request->user()))) {
+            return $refusal->apiResponse();
         }
 
         $service = new ChatService($organizationId);
@@ -3841,6 +3940,10 @@ class ApiController extends Controller
 				'success' => false,
 				'message' => __('User not found'),
 			], 404);
+		}
+		// «أول من يرد يستلم المحادثة»: الموظف لا يأخذ محادثة زميله بالإسناد.
+		if ($refusal = app(ReplyGuard::class)->reassignRefusal($contact, $request->user())) {
+			return $refusal->apiResponse();
 		}
 		$contact->assignToUserThroughTicket($user);
 		$this->logMobileActivity(

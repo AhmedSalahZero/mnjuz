@@ -313,6 +313,9 @@ class SettingController extends BaseController
                 ),
                 'alwaysWideComposer' => (bool) $settings?->getAlwaysWideChatComposer(),
                 'busyNotice' => $this->busyNoticeProps($settings),
+                'claimOnReply' => (json_decode((string) ($settings?->metadata ?? ''), true)['tickets']['claim_on_reply'] ?? false) === true,
+                'replyLock' => \App\Services\Chat\ReplyLock::enabledFor($settings),
+                'replyLockSeconds' => \App\Services\Chat\ReplyLock::TTL_SECONDS,
             ]);
         } else if($request->isMethod('post')) {
             // حقول «كل الموظفين مشغولون» وحدها؛ صفحة قديمة لا ترسلها فلا تُفحص.
@@ -320,7 +323,10 @@ class SettingController extends BaseController
                 'busy_notice_active' => 'sometimes|boolean',
                 'busy_notice_message' => 'sometimes|nullable|string|max:' . AgentsBusyNotice::MESSAGE_MAX_LENGTH,
                 'busy_notice_max_open' => 'sometimes|integer|min:1|max:' . AgentsBusyNotice::MAX_OPEN_LIMIT,
+                'claim_on_reply' => 'sometimes|boolean',
+                'reply_lock' => 'sometimes|boolean',
             ]);
+            unset($busyNotice['claim_on_reply'], $busyNotice['reply_lock']);
 
             $currentOrganizationId = session()->get('current_organization');
             $organizationConfig = Organization::where('id', $currentOrganizationId)->first();
@@ -358,6 +364,21 @@ class SettingController extends BaseController
             // صندوق الكتابة الكبير دائماً. بنفس الحذر: لا يُكتب إلا إن أُرسل.
             if ($request->has('always_wide_composer')) {
                 $metadataArray['chat']['always_wide_composer'] = $request->boolean('always_wide_composer');
+            }
+
+            // «أول من يرد يستلم المحادثة»: طلبه تاجر واحد فيبقى مطفأً لمن لم
+            // يفعّله. الصفحة ترسل الحقل مع كل حفظ، فلا يُكتب المفتاح حتى يُفعَّل
+            // أوّل مرّة، وصفحة قديمة لا ترسله لا تمحو المحفوظ.
+            if ($request->has('claim_on_reply')
+                && (array_key_exists('claim_on_reply', $metadataArray['tickets'] ?? []) || $request->boolean('claim_on_reply'))) {
+                $metadataArray['tickets']['claim_on_reply'] = $request->boolean('claim_on_reply');
+            }
+
+            // «منع ردّين في الوقت نفسه»: بالحذر نفسه، وفي chat لا tickets لأنه
+            // يعمل في كل الأوضاع والتذاكر مطفأة أيضاً.
+            if ($request->has('reply_lock')
+                && (array_key_exists('reply_lock', $metadataArray['chat'] ?? []) || $request->boolean('reply_lock'))) {
+                $metadataArray['chat']['reply_lock'] = $request->boolean('reply_lock');
             }
 
             // رسالة «كل الموظفين مشغولون»: يُكتب ما أُرسل وحده، كالخيارين أعلاه.

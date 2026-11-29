@@ -27,6 +27,10 @@ use App\Models\Team;
 use App\Models\Template;
 use App\Models\User;
 use App\Services\Chat\ChatReadService;
+use App\Services\Chat\ConversationOwnership;
+use App\Services\Chat\ReplyGuard;
+use App\Services\Chat\ReplyLock;
+use App\Services\Chat\ReplyRefusal;
 use App\Services\ImageCompressionService;
 use App\Services\Messaging\Channel;
 use App\Services\Messaging\ChannelManager;
@@ -84,6 +88,11 @@ class ChatService
     private function channels(): ChannelManager
     {
         return app(ChannelManager::class);
+    }
+
+    private function replyGuard(): ReplyGuard
+    {
+        return app(ReplyGuard::class);
     }
 
     private function isWhatsappContact(Contact $contact): bool
@@ -440,7 +449,12 @@ class ChatService
         return null;
     }
 
-    private function canAccessConversation(User $user, Contact $contact): bool
+    /**
+     * هل يرى المستخدم هذه المحادثة؟ الموظف (agent) حين تمنعه المنشأة من رؤية
+     * كل المحادثات لا يرى إلا ما أُسند إليه. يقرؤه أيضاً حجز الكتابة
+     * (ReplyLockController و MobileReplyLockController).
+     */
+    public function canAccessConversation(User $user, Contact $contact): bool
     {
         if ((int) $contact->organization_id !== (int) $this->organizationId) {
             return false;
@@ -757,7 +771,9 @@ class ChatService
                    'templates' => $messageTemplates,
                     'status' => $request->status ?? 'all',
                     'nextPage' => $initialMessages['nextPage'],
-                    'contact' => $uuid ? self::contactPayloadForChatView($contact) : null,
+                    'contact' => $uuid
+                        ? self::contactPayloadForChatView($contact) + ['reply_state' => $this->replyState($config, $role, $ticket, (int) $contact->id)]
+                        : null,
                     'chatThread' => $uuid ? $initialMessages['messages'] : [],
                     'fields' => fn () => ContactField::where('organization_id', $this->organizationId)->where('deleted_at', null)->get(),
                     // «ديناميكي» في إرسال قالب من المحادثة: حقول جهة الاتصال المخصّصة.
@@ -775,6 +791,7 @@ class ChatService
                     'nextContactsPage' => $nextContactsPage,
                     'connectedChannels' => fn () => $this->channels()->connectedChannels((int) $this->organizationId),
                     'channelFilter' => $channelFilter,
+                    'chatTeam' => fn () => $this->chatTeam($role, $config),
                 ]);
             }
         }
@@ -820,6 +837,7 @@ class ChatService
                 'nextContactsPage' => $nextContactsPage,
                 'connectedChannels' => fn () => $this->channels()->connectedChannels((int) $this->organizationId),
                 'channelFilter' => $channelFilter,
+                'chatTeam' => fn () => $this->chatTeam($role, $config),
             ]);
         }
     }
@@ -995,21 +1013,25 @@ class ChatService
             ], 422);
         }
 
-        ActivityLogger::log(
-            ActivityLogger::MESSAGE_SENT,
-            trim(($contact->first_name ?? '') . ' ' . ($contact->last_name ?? '')) ?: $contact->phone,
-            'contact',
-            $contact->id,
-            ['kind' => 'location_request'],
-            (int) $this->organizationId
-        );
+        $outcome = $this->replyGuard()->send($contact, auth()->user(), function () use ($contact, $bodyText, $userId) {
+            ActivityLogger::log(
+                ActivityLogger::MESSAGE_SENT,
+                trim(($contact->first_name ?? '') . ' ' . ($contact->last_name ?? '')) ?: $contact->phone,
+                'contact',
+                $contact->id,
+                ['kind' => 'location_request'],
+                (int) $this->organizationId
+            );
 
-        return $this->whatsappService->sendMessage(
-            $contact->uuid,
-            $bodyText,
-            $userId,
-            WhatsappService::TYPE_LOCATION_REQUEST
-        );
+            return $this->whatsappService->sendMessage(
+                $contact->uuid,
+                $bodyText,
+                $userId,
+                WhatsappService::TYPE_LOCATION_REQUEST
+            );
+        });
+
+        return $outcome instanceof ReplyRefusal ? $outcome->webResponse() : $outcome;
     }
 
     /**
@@ -1044,22 +1066,26 @@ class ChatService
             ], 422);
         }
 
-        ActivityLogger::log(
-            ActivityLogger::MESSAGE_SENT,
-            $this->contactLabel($contact),
-            'contact',
-            $contact->id,
-            ['kind' => 'location'],
-            (int) $this->organizationId
-        );
+        $outcome = $this->replyGuard()->send($contact, auth()->user(), function () use ($contact, $location, $userId) {
+            ActivityLogger::log(
+                ActivityLogger::MESSAGE_SENT,
+                $this->contactLabel($contact),
+                'contact',
+                $contact->id,
+                ['kind' => 'location'],
+                (int) $this->organizationId
+            );
 
-        if ($this->isWhatsappContact($contact)) {
-            $this->initializeWhatsappService();
+            if ($this->isWhatsappContact($contact)) {
+                $this->initializeWhatsappService();
 
-            return $this->whatsappService->sendLocation($contact->uuid, $location, $userId);
-        }
+                return $this->whatsappService->sendLocation($contact->uuid, $location, $userId);
+            }
 
-        return $this->sendLocationOnChannel($contact, $location, $userId);
+            return $this->sendLocationOnChannel($contact, $location, $userId);
+        });
+
+        return $outcome instanceof ReplyRefusal ? $outcome->webResponse() : $outcome;
     }
 
     /** إرسال موقع على قناة غير واتساب — تيليجرام وحدها تدعمه اليوم. */
@@ -1190,6 +1216,15 @@ class ChatService
             return MessagingWindowHelper::closedWindowJsonResponse($contact);
         }
 
+        // «أول من يرد يستلم المحادثة»: محادثة زميل تُرفض، والتي بلا أحد تُستلم.
+        $outcome = $this->replyGuard()->send($contact, auth()->user(), fn () => $this->dispatchMessage($request, $contact));
+
+        return $outcome instanceof ReplyRefusal ? $outcome->webResponse() : $outcome;
+    }
+
+    /** الإرسال نفسه بعد كل الفحوص: نصّ، أو ملف، أو ملفات، على قناة المحادثة. */
+    private function dispatchMessage(object $request, Contact $contact)
+    {
         ActivityLogger::log(
             $request->file('file') ? ActivityLogger::MEDIA_SENT : ActivityLogger::MESSAGE_SENT,
             $this->contactLabel($contact),
@@ -1464,6 +1499,15 @@ class ChatService
             ];
         }
 
+        // القالب ردٌّ أيضاً: محادثة زميل تُرفض قبل رفع أي ملف، والتي بلا أحد تُستلم.
+        $outcome = $this->replyGuard()->send($contact, auth()->user(), fn () => $this->dispatchTemplate($request, $template, $contact));
+
+        return $outcome instanceof ReplyRefusal ? $outcome->legacyObject() : $outcome;
+    }
+
+    /** إرسال القالب بعد كل الفحوص: carousel أو قالب عادي برأسه ومتنه وأزراره. */
+    private function dispatchTemplate(object $request, ?Template $template, Contact $contact)
+    {
         if ($template && CarouselDefinition::isCarousel($template->metadata)) {
             return $this->sendCarouselTemplateMessage($request, $template, $contact);
         }
@@ -1668,6 +1712,85 @@ class ChatService
         }
     
         return null;
+    }
+
+    /**
+     * هل يرسل هذا المستخدم في المحادثة المفتوحة؟ (ChatForm يقفل صندوق الكتابة)
+     *
+     * من التذكرة والإعدادات المحمّلة أصلاً — فتح المحادثة طلبٌ محسوب
+     * الاستعلامات (InboxQueryBudgetTest). استعلام واحد فقط حين يعمل الخيار
+     * والمحادثة لغيره: هل صاحبها ما زال في الفريق؟ والخادم يرفض على أي حال
+     * (ReplyGuard)؛ هذا لتعرف الصفحة قبل أن يكتب الموظف.
+     *
+     * ومعها من يكتب الآن («منع ردّين في الوقت نفسه»): من الكاش، بلا استعلام.
+     *
+     * @return array<string, mixed> انظر ConversationOwnership::replyState و ReplyLock::state.
+     */
+    private function replyState(Organization $organization, string $role, ?ChatTicket $ticket, int $contactId): array
+    {
+        $assignedTo = $ticket && $ticket->is_latest && $ticket->assigned_to !== null ? (int) $ticket->assigned_to : null;
+        $name = $assignedTo !== null && $ticket->user
+            ? ($ticket->user->first_name ?? '') . ' ' . ($ticket->user->last_name ?? '')
+            : null;
+
+        return ConversationOwnership::replyState($organization, $assignedTo, $name, (int) auth()->id(), $role)
+            + app(ReplyLock::class)->state($organization, $contactId);
+    }
+
+    /**
+     * أسماء الفريق لصفحة المحادثات: اسم الموظف على صفّ كل محادثة وفي رأسها،
+     * وقائمة «إسناد إلى» — بلا استعلام لكل صفّ وبلا GET /team.
+     *
+     * من خرج من الفريق (أو أُوقف، أو حُذف حسابه) يبقى باسمه بـ active=false:
+     * محادثات قديمة ما زالت مسندة إليه. ومن عاد بعد خروجه يظهر مرّة واحدة.
+     * لا بريد ولا رقم: الاسم وحده ما تحتاجه الصفحة.
+     *
+     * sees_all: يرى هذا المستخدم كل المحادثات (كما تقرّر قائمة المحادثات
+     * نفسها) — وإلا تُزال من قائمته المحادثة التي تُسند لغيره لحظة إسنادها.
+     *
+     * @return array{members: list<array{id: int, first_name: string, last_name: string, full_name: string, active: bool}>, can_assign: bool, sees_all: bool}
+     */
+    private function chatTeam(string $role, Organization $organization): array
+    {
+        $rows = DB::table('teams')
+            ->join('users', 'users.id', '=', 'teams.user_id')
+            ->where('teams.organization_id', $this->organizationId)
+            ->orderBy('teams.id')
+            ->get([
+                'users.id',
+                'users.first_name',
+                'users.last_name',
+                'users.deleted_at as user_deleted_at',
+                'teams.deleted_at as team_deleted_at',
+                'teams.status',
+            ]);
+
+        $members = [];
+        foreach ($rows as $row) {
+            $id = (int) $row->id;
+            $active = $row->team_deleted_at === null && $row->status === 'active' && $row->user_deleted_at === null;
+            $first = (string) ($row->first_name ?? '');
+            $last = (string) ($row->last_name ?? '');
+
+            $members[$id] = [
+                'id' => $id,
+                'first_name' => $first,
+                'last_name' => $last,
+                'full_name' => trim($first . ' ' . $last),
+                'active' => $active || ($members[$id]['active'] ?? false),
+            ];
+        }
+
+        return [
+            'members' => array_values($members),
+            // الموظف لا يحمّل قائمة الإسناد (GET /team محجوب عنه) — إلا حين يعمل
+            // «أول من يرد يستلم المحادثة»: يسلّم محادثته لزميل، والخادم يمنعه من
+            // أخذ محادثة غيره (ReplyGuard::reassignRefusal).
+            'can_assign' => !OrganizationRole::isAgent($role) || ConversationOwnership::claimActive($organization),
+            'sees_all' => !OrganizationRole::isAgent($role)
+                || !$organization->getTicketingActive()
+                || $organization->getAllowAgentsToViewAllChats(),
+        ];
     }
 
     private function getLocationSettings()

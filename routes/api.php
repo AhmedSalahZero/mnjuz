@@ -122,6 +122,10 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
     // /chats/upload/chunk، والمنشأة من التوكن لا من الجلسة.
     Route::post('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'store'])->middleware('message.limit:mobile');
     Route::delete('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'destroy']);
+    // «منع ردّين في الوقت نفسه»: التطبيق يحجز المحادثة ما دام الموظف يكتب.
+    // انظر MOBILE_CONVERSATION_OWNERSHIP.md.
+    Route::post('/chats/{contact}/reply-lock', [App\Http\Controllers\Api\MobileReplyLockController::class, 'store'])->middleware('throttle:120,1,reply-lock');
+    Route::delete('/chats/{contact}/reply-lock', [App\Http\Controllers\Api\MobileReplyLockController::class, 'destroy'])->middleware('throttle:120,1,reply-lock');
     Route::get('/list-templates', [App\Http\Controllers\ApiController::class, 'listTemplates']);
     Route::post('/send-template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessageByUUID'])->middleware('message.limit:mobile');
 	Route::post('/send-auth-template', [App\Http\Controllers\ApiController::class, 'sendAuthTemplate'])->middleware('message.limit:mobile');

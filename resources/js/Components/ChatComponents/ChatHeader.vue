@@ -18,13 +18,17 @@ import 'vue3-toastify/dist/index.css'
 
 const showBlockAlert = ref(false)
 const showUnblockAlert = ref(false)
-const props = defineProps([
-	'contact',
-	'displayContactInfo',
-	'ticketingIsEnabled',
-	'ticket',
-	'addon',
-])
+const props = defineProps({
+	contact: Object,
+	displayContactInfo: Boolean,
+	ticketingIsEnabled: Boolean,
+	ticket: [Object, Array],
+	addon: [Object, Number, String, Boolean],
+	// أعضاء الفريق مفهرسين بالرقم (prop chatTeam في Chat/Index.vue).
+	teamMembers: { type: Object, default: () => ({}) },
+	// من يملك «إسناد إلى»: الموظف لم يكن يحمّل القائمة (GET /team محجوب عنه).
+	canAssign: { type: Boolean, default: false },
+})
 /**
  * ما يظهر تحت الاسم: الرقم على واتساب، واسم المستخدم على غيرها.
  *
@@ -95,10 +99,24 @@ const showAlert = ref(false)
 const displayContact = ref(props.displayContactInfo)
 const ticketState = ref(null)
 const isOpenModal = ref(false)
-const user = ref({
-	label: props.ticket?.user ? props.ticket?.user?.full_name : trans('Unassigned'),
-	value: props.ticket?.user ? props.ticket?.user?.id : 0,
-})
+const user = ref({ label: trans('Unassigned'), value: 0 })
+
+// المكوّن يبقى حيّاً بين المحادثات، فكان المسؤول يُحسب مرّة عند التحميل ويبقى
+// اسم المحادثة السابقة بعد الانتقال. يُعاد مع كل محادثة وكل تغيّر لحظي في الإسناد
+// (الحدث يحمل الرقم وقد لا يحمل user، فالاسم من أسماء الفريق).
+watch(
+	() => [props.contact?.id, props.ticket?.assigned_to, props.ticket?.user?.id, props.ticket?.user?.full_name],
+	() => {
+		const assignedTo = props.ticket?.assigned_to ?? props.ticket?.user?.id ?? null
+		if (assignedTo === null || assignedTo === undefined || Number(assignedTo) === 0) {
+			user.value = { label: trans('Unassigned'), value: 0 }
+			return
+		}
+		const name = props.ticket?.user?.full_name || props.teamMembers?.[Number(assignedTo)]?.full_name || ''
+		user.value = { label: name || trans('Unassigned'), value: Number(assignedTo) }
+	},
+	{ immediate: true },
+)
 
 watchEffect(() => {
 	displayContact.value = props.displayContactInfo
@@ -168,19 +186,17 @@ const changeTicketAgent = () => {
 	)
 }
 
+// خيارات «إسناد إلى» من أسماء الصفحة: كان GET /team يُرجع users.* كاملة،
+// ويرفض الموظف بـ403 فتبقى القائمة فارغة عنده — وتبقى كذلك (canAssign).
+// المحذوف أو الموقوف لا يُسند إليه. والتصفية بالنصّ يتولّاها FormSelectCombo.
 function loadUsers(query, setOptions) {
-	fetch('/team?search=' + query, {
-		headers: {
-			Accept: 'application/json', // Ensure that the request accepts JSON
-		},
-	})
-		.then((response) => response.json())
-		.then((result) => {
-			setOptions(result.rows)
-		})
-		.catch((error) => {
-			console.error('Error fetching agents:', error)
-		})
+	if (!props.canAssign) {
+		setOptions([])
+		return
+	}
+	setOptions(Object.values(props.teamMembers || {})
+		.filter((member) => member.active !== false)
+		.map((member) => ({ id: member.id, first_name: member.first_name, last_name: member.last_name })))
 }
 
 const submitForm = () => {

@@ -31,24 +31,27 @@
             <div class="w-full py-2 mb-2 mt-2">
               <div class="flex w-full mb-4">
                 <div class="text-md">
-                  <h4 class="text-[16px]">{{ $t('Auto assignment') }}</h4>
+                  <h4 id="assignment-mode-heading" class="text-[16px]">{{ $t('How new conversations are assigned') }}</h4>
                   <span class="flex items-center mt-1 text-slate-500">
-                    {{
-                      $t(
-                        'Use auto-assignment rules to evenly distribute chats among agents automatically.',
-                      )
-                    }}
+                    {{ $t('Choose who receives a new conversation when a customer writes to you.') }}
                   </span>
                 </div>
               </div>
               <div class="w-5/5">
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4" role="radiogroup" aria-labelledby="assignment-mode-heading">
                   <div
                     v-for="mode in assignmentModes"
                     :key="mode.value"
-                    class="border rounded-xl p-4 cursor-pointer"
+                    data-test="assignment-mode-card"
+                    :data-mode="mode.value"
+                    role="radio"
+                    tabindex="0"
+                    :aria-checked="form.assignment_mode === mode.value ? 'true' : 'false'"
+                    class="border rounded-xl p-4 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     :class="form.assignment_mode === mode.value ? 'border-black' : ''"
-                    @click="selectAssignmentMode(mode.value)">
+                    @click="selectAssignmentMode(mode.value)"
+                    @keydown.space.prevent="selectAssignmentMode(mode.value)"
+                    @keydown.enter.prevent="selectAssignmentMode(mode.value)">
                     <div class="flex space-x-2">
                       <div>
                         <div class="flex mt-[1px]">
@@ -71,12 +74,60 @@
                           </div>
                         </div>
                       </div>
-                      <div>
-                        <div>{{ $t(mode.label) }}</div>
+                      <div class="space-y-1">
+                        <div class="font-medium">{{ $t(mode.label) }}</div>
                         <div class="text-slate-500">{{ $t(mode.description) }}</div>
+                        <div v-if="mode.note" class="text-slate-500">{{ $t(mode.note) }}</div>
+                        <div class="text-slate-500 text-xs">
+                          <span class="font-medium text-slate-600">{{ $t('Example') }}:</span>
+                          {{ $t(mode.example) }}
+                        </div>
+                        <div class="text-slate-500 text-xs">
+                          <span class="font-medium text-slate-600">{{ $t('When to choose it') }}:</span>
+                          {{ $t(mode.when) }}
+                        </div>
                       </div>
                     </div>
                   </div>
+                </div>
+                <p class="text-xs text-slate-500 mt-3">
+                  {{ $t('An online employee is one who has the platform or the app open now, including the owner and managers. A conversation that arrives when nobody is online waits in Unassigned and is not assigned later by itself.') }}
+                </p>
+              </div>
+            </div>
+          </div>
+          <!--
+            «أول من يرد يستلم المحادثة»: في «يدوي» و«مشترك للجميع» وحدهما — في
+            الوضعين الآخرين يُسند النظام المحادثة بنفسه. مطفأ لمن لم يفعّله.
+          -->
+          <div
+            v-if="form.active && ['manual', 'shared'].includes(form.assignment_mode)"
+            data-test="claim-on-reply-card"
+            class="bg-white border border-slate-200 rounded-lg pt-2 text-sm mb-4 px-4">
+            <div class="w-full py-2 mb-4 mt-2">
+              <div class="flex w-full">
+                <div class="w-3/4 text-md">
+                  <h4 class="text-[16px]">{{ $t('First reply takes the conversation') }}</h4>
+                  <div class="mb-1 text-slate-500">
+                    {{ $t('When an employee sends the first reply in an unassigned conversation, it is assigned to them. After that only they can reply to it, and other employees see it with their name. The owner or a manager can reassign it.') }}
+                  </div>
+                  <div class="text-xs text-amber-700">
+                    {{ $t('Conversations that are already assigned also become reply-only for their assignee.') }}
+                  </div>
+                </div>
+                <div class="w-1/4">
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="form.claim_on_reply ? 'true' : 'false'"
+                    :aria-label="$t('First reply takes the conversation')"
+                    class="ml-auto w-12 h-6 flex items-center bg-gray-300 rounded-full p-1"
+                    :class="{ 'bg-primary': form.claim_on_reply }"
+                    @click="toggleClaimOnReply()">
+                    <div
+                      class="bg-white w-4 h-4 rounded-full shadow-md transform duration-300 ease-in-out"
+                      :class="{ 'translate-x-6': form.claim_on_reply }"></div>
+                  </button>
                 </div>
               </div>
             </div>
@@ -229,7 +280,9 @@
                   {{ $t('An active conversation is open, assigned to the employee, and the customer wrote in it during the last {minutes} minutes. Offline employees are not counted.', { minutes: busyNoticeWindowMinutes }) }}
                 </div>
                 <div class="text-xs text-slate-500">
-                  {{ $t('Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.') }}
+                  {{ replyAssigns
+                    ? $t('Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.')
+                    : $t('Only conversations assigned to the employee count. Replying without assigning does not, so in the Manual and Shared with everyone modes the message is sent only when nobody is online.') }}
                 </div>
                 <div class="text-xs text-slate-500">
                   {{ $t('If a flow has a Transfer to an employee step with its own message, the customer may receive both.') }}
@@ -267,6 +320,35 @@
                     <div
                       class="bg-white w-4 h-4 rounded-full shadow-md transform duration-300 ease-in-out"
                       :class="{ 'translate-x-6': form.mark_read_after_auto_reply }"></div>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- «منع ردّين في الوقت نفسه»: من يكتب يحجز المحادثة لحظات. يعمل في كل
+               الأوضاع والتذاكر مطفأة أيضاً، فظاهر دائماً. مطفأ لمن لم يفعّله. -->
+          <div data-test="reply-lock-card" class="bg-white border border-slate-200 rounded-lg pt-2 text-sm px-4 mb-20">
+            <div class="w-full py-2 mb-4 mt-2">
+              <div class="flex w-full">
+                <div class="w-3/4 text-md">
+                  <h4 class="text-[16px]">{{ $t('Prevent two replies at the same time') }}</h4>
+                  <div class="mb-1 text-slate-500">
+                    {{ $t('When an employee starts typing a reply, the message box closes for the other employees in that conversation and they see who is replying. It opens again when the reply is sent, when the text is cleared, when they leave the conversation, or within {seconds} seconds after they stop typing.', { seconds: props.replyLockSeconds }) }}
+                  </div>
+                </div>
+                <div class="w-1/4">
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="form.reply_lock ? 'true' : 'false'"
+                    :aria-label="$t('Prevent two replies at the same time')"
+                    class="ml-auto w-12 h-6 flex items-center bg-gray-300 rounded-full p-1"
+                    :class="{ 'bg-primary': form.reply_lock }"
+                    @click="toggleReplyLock()">
+                    <div
+                      class="bg-white w-4 h-4 rounded-full shadow-md transform duration-300 ease-in-out"
+                      :class="{ 'translate-x-6': form.reply_lock }"></div>
                   </button>
                 </div>
               </div>
@@ -374,42 +456,55 @@
 </template>
 <script setup>
 import SettingLayout from './Layout.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import { useTrans } from '@/Composables/useTrans'
 
 const trans = useTrans()
 
-const props = defineProps(['rows', 'filters', 'settings', 'modules', 'ratingSurvey', 'ratingLinkValidDays', 'ratingMaxCooldownDays', 'ratingButtonLabelMax', 'markReadAfterAutoReply', 'alwaysWideComposer', 'busyNotice'])
+const props = defineProps(['rows', 'filters', 'settings', 'modules', 'ratingSurvey', 'ratingLinkValidDays', 'ratingMaxCooldownDays', 'ratingButtonLabelMax', 'markReadAfterAutoReply', 'alwaysWideComposer', 'busyNotice', 'claimOnReply', 'replyLock', 'replyLockSeconds'])
 const config = ref(props.settings.metadata)
 const settings = ref(config.value ? JSON.parse(config.value) : null)
 
-// وضع الإسناد: يدوي | تلقائي (توزيع على موظف واحد) | مشترك (يظهر للجميع)
+// وضع الإسناد: يدوي | الأقل انشغالاً | بالدور | مشترك للجميع
 // نستنتج القيمة الافتراضية من الإعداد القديم auto_assignment لضمان التوافق.
 const initialMode =
   settings.value?.tickets?.assignment_mode ??
   (settings.value?.tickets?.auto_assignment ? 'auto' : 'manual')
 
+// الأسماء تقول ما يحدث، والقيم المحفوظة كما كانت (ProcessTicketAssignmentJob).
+// المفاتيح القديمة (Off / Auto / Round robin / All employees) باقية في ملفات
+// اللغة: تطبيق الجوال يقرأ الملفات نفسها.
 const assignmentModes = [
   {
     value: 'manual',
-    label: 'Off',
-    description: 'Team members pick conversations manually from Unassigned folder.',
+    label: 'Manual',
+    description: 'New conversations are not assigned automatically. They wait in Unassigned until the owner or a manager assigns them to an employee.',
+    // الموظف (agent) لا يرى «غير مسندة» ما دام خيار رؤية الكل مطفأً — ManualModeVisibilityTest.
+    note: 'Employees see only the conversations assigned to them, unless you let them view all chats with the option below.',
+    example: 'The manager assigns order questions to Sara and returns to Ahmed.',
+    when: 'When each employee handles one kind of request and one person decides who serves each customer.',
   },
   {
     value: 'auto',
-    label: 'Auto',
-    description: 'Distribute conversations among online team members. If no one is online, they wait in Unassigned.',
+    label: 'Least busy',
+    description: 'Each new conversation goes to the online employee with the fewest open conversations.',
+    example: 'Sara has 2 open conversations and Mohamed has 8, so new customers go to Sara until the numbers are close.',
+    when: 'When there is a lot of work and some conversations take longer than others. Close conversations when they are done, because open ones are what counts.',
   },
   {
     value: 'round_robin',
-    label: 'Round robin',
-    description: 'Assign conversations in order to online agents only: agent 1, then 2, then 3, then back to 1.',
+    label: 'Take turns',
+    description: 'New conversations go to online employees in turn: the first, then the second, then the third, then the first again.',
+    example: '9 customers write to you, so Sara, Mohamed and Mona get 3 conversations each, however many open conversations each one has.',
+    when: 'When conversations are similar and you want every employee to get the same number of customers.',
   },
   {
     value: 'shared',
-    label: 'All employees',
-    description: 'Show every conversation to all employees so anyone can reply.',
+    label: 'Shared with everyone',
+    description: 'Conversations are not assigned to anyone. Every employee sees every conversation and anyone can reply.',
+    example: '9 new conversations show up for Sara, Mohamed and Mona at the same time, and whoever is free first replies.',
+    when: 'For a small team that answers quick, repeated questions. Turn on «First reply takes the conversation» below so two employees do not answer the same customer.',
   },
 ]
 
@@ -429,7 +524,25 @@ const form = useForm({
   busy_notice_active: props.busyNotice?.active ?? false,
   busy_notice_message: props.busyNotice?.message ?? '',
   busy_notice_max_open: props.busyNotice?.max_open ?? 1,
+  // يُرسل مع كل حفظ؛ الخادم لا يكتبه حتى يُفعَّل أوّل مرّة (SettingController).
+  claim_on_reply: props.claimOnReply ?? false,
+  // كذلك: لا يُكتب حتى يُفعَّل أوّل مرّة.
+  reply_lock: props.replyLock ?? false,
 })
+
+// «أول من يرد يستلم المحادثة» يعمل في «يدوي» و«مشترك» وحدهما: هناك يُسند الردُّ
+// المحادثةَ فتُحتسب في «كل الموظفين مشغولون».
+const replyAssigns = computed(() => form.claim_on_reply && ['manual', 'shared'].includes(form.assignment_mode))
+
+const toggleClaimOnReply = () => {
+  form.claim_on_reply = !form.claim_on_reply
+  submitForm()
+}
+
+const toggleReplyLock = () => {
+  form.reply_lock = !form.reply_lock
+  submitForm()
+}
 
 // حدود «كل الموظفين مشغولون» من الخادم (AgentsBusyNotice)، فلا تُكرَّر هنا.
 const busyNoticeMaxOpenLimit = props.busyNotice?.max_open_limit ?? 50

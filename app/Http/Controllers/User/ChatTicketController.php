@@ -99,6 +99,14 @@ class ChatTicketController extends BaseController
         $user = User::where('id', $request->id)->first();
         
         if($team && $user){
+            if ($refusal = app(\App\Services\Chat\ReplyGuard::class)->reassignRefusal($contact, auth()->user())) {
+                return Redirect::back()->with('status', [
+                    'type' => 'error',
+                    'message' => $refusal->message,
+                    'code' => $refusal->code,
+                ]);
+            }
+
             $contact->assignToUserThroughTicket($user);
 
             ActivityLogger::log(

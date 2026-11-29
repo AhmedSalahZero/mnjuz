@@ -4,6 +4,7 @@ import axios from 'axios'
 import MicRecorder from 'mic-recorder-to-mp3-fixed'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import Chat24HourComposeBanner from '@/Components/ChatComponents/Chat24HourComposeBanner.vue'
+import ChatOwnershipComposeBanner from '@/Components/ChatComponents/ChatOwnershipComposeBanner.vue'
 import ChatAttachMenu from '@/Components/ChatComponents/ChatAttachMenu.vue'
 import UploadProgressIndicator from '@/Components/ChatComponents/UploadProgressIndicator.vue'
 import { CHUNK_BYTES } from '@/Composables/chunkedUpload'
@@ -16,6 +17,7 @@ import 'vue3-emoji-picker/css'
 import { toast } from 'vue3-toastify'
 import 'vue3-toastify/dist/index.css'
 import { isWindowOpen, windowHoursOf } from '@/Composables/messagingWindow'
+import { createReplyLockClient, REPLY_LOCKED } from '@/Composables/replyLock'
 
 const trans = useTrans()
 
@@ -35,7 +37,21 @@ const currentUploadJobs = computed(() => uploads.jobsFor(props.contact?.uuid))
 const currentUploadPercent = computed(() => uploads.percentFor(props.contact?.uuid))
 const currentUploadFileCount = computed(() => uploads.fileCountFor(props.contact?.uuid))
 const recorder = ref(null)
-const props = defineProps(['contact', 'chatLimitReached', 'simpleForm', 'alwaysWideComposer'])
+// composerLock: المحادثة مع زميل («أول من يرد يستلم المحادثة») — conversationOwnership.js.
+// takingOver: «إسناد إليّ» قيد الإرسال.
+// replyLockEnabled / replyLockPingSeconds: «منع ردّين في الوقت نفسه» من reply_state.
+const props = defineProps(['contact', 'chatLimitReached', 'simpleForm', 'alwaysWideComposer', 'composerLock', 'takingOver', 'replyLockEnabled', 'replyLockPingSeconds'])
+
+/**
+ * رفض الخادم (409): المحادثة مع زميل، أو زميل يكتب فيها الآن. الصفحة تقفل
+ * الصندوق باسمه.
+ */
+const reportRefusal = (error) => {
+	const data = error?.response?.data
+	if (error?.response?.status === 409 && (data?.code === 'conversation_assigned_to_other' || data?.code === REPLY_LOCKED)) {
+		emit('replyRefused', data)
+	}
+}
 
 // simpleForm = زرّ اقتراح الرد بالـ AI غير مفعّل في المحادثة (ChatService).
 // الافتراضي كما كان: صندوق صغير بلا AI وكبير معه. المنشأة التي تريد الكبير
@@ -97,7 +113,45 @@ watch(
 	},
 )
 
-const emit = defineEmits(['response', 'viewTemplate', 'newMessage', 'removeMessage'])
+const emit = defineEmits(['response', 'viewTemplate', 'newMessage', 'removeMessage', 'replyRefused', 'takeOver'])
+
+// «منع ردّين في الوقت نفسه»: من يكتب يحجز المحادثة، فيُقفل صندوق زميله
+// («فلان يكتب ردّاً الآن»). الخادم يرفض إرسال غيره ما دام الحجز حيّاً.
+const xsrfToken = () => {
+	const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/)
+	return match ? decodeURIComponent(match[1]) : null
+}
+const replyLockClient = createReplyLockClient({
+	hold: (uuid) => axios.post(`/chats/${uuid}/reply-lock`),
+	release: (uuid) => axios.delete(`/chats/${uuid}/reply-lock`),
+	// التبويب يُغلق: fetch مع keepalive يكمل بعد الإغلاق (كإشارة المغادرة في agentHeartbeat).
+	releaseOnUnload: (uuid) => {
+		const token = xsrfToken()
+		fetch(`/chats/${uuid}/reply-lock`, {
+			method: 'DELETE',
+			keepalive: true,
+			credentials: 'same-origin',
+			headers: {
+				Accept: 'application/json',
+				'X-Requested-With': 'XMLHttpRequest',
+				...(token ? { 'X-XSRF-TOKEN': token } : {}),
+			},
+		}).catch(() => { })
+	},
+	onRefused: (body) => emit('replyRefused', body),
+})
+watch(
+	() => [props.contact?.uuid, !!props.replyLockEnabled, props.replyLockPingSeconds],
+	([uuid, enabled, pingSeconds]) => {
+		replyLockClient.setContact(uuid, { enabled, pingSeconds })
+	},
+	{ immediate: true },
+)
+watch(formTextInput, (text) => replyLockClient.input(text))
+const onReplyLockPageHide = () => replyLockClient.unload()
+const onReplyLockVisibility = () => {
+	if (document.visibilityState === 'hidden') replyLockClient.unload()
+}
 const isLoading = ref(false)
 const sendingAuthTemplate = ref(false)
 
@@ -107,15 +161,19 @@ const viewTemplate = () => {
 
 const sendAuthTemplate = async () => {
 	if (!props.contact?.uuid || sendingAuthTemplate.value) return
+	if (props.composerLock) return
 	sendingAuthTemplate.value = true
 	try {
 		const { data } = await axios.post(`/chat/${props.contact.uuid}/send/auth-template`, {})
 		if (data?.success) {
 			toast.success(trans('Auth template sent successfully'))
 		} else {
+			// الويب يُرجع ردّ واجهة التطبيق بـ 200 (ChatController::sendAuthTemplate).
+			if (data?.code === 'conversation_assigned_to_other' || data?.code === REPLY_LOCKED) emit('replyRefused', data)
 			toast.error(data?.message || trans('Something went wrong'))
 		}
 	} catch (err) {
+		reportRefusal(err)
 		const msg = err.response?.data?.message
 		if (err.response?.status === 400 && msg) {
 			toast.error(trans('Please select Auth Template in Settings → General Settings first'))
@@ -139,6 +197,7 @@ const sendAuthTemplate = async () => {
 const requestingLocation = ref(false)
 const requestLocation = async () => {
 	if (!isInboundChatWithin24Hours.value || requestingLocation.value) return
+	if (props.composerLock) return
 
 	const typed = (formTextInput.value ?? '').trim()
 	const body = typed || trans('Please share your location so we can reach you accurately.')
@@ -153,6 +212,7 @@ const requestLocation = async () => {
 			toast.success(trans('Location request sent'))
 		}
 	} catch (error) {
+		reportRefusal(error)
 		toast.error(trans(error.response?.data?.message || 'Something went wrong'))
 	} finally {
 		requestingLocation.value = false
@@ -205,6 +265,7 @@ const organizationLocation = computed(() => {
 
 const openLocationModal = () => {
 	if (!isInboundChatWithin24Hours.value) return
+	if (props.composerLock) return
 	pickedLocation.value = organizationLocation.value
 		? { ...organizationLocation.value }
 		: { latitude: null, longitude: null, name: '', address: '' }
@@ -242,6 +303,7 @@ const isSavedBusinessLocation = computed(() => {
 
 const sendLocation = async () => {
 	if (!isPickedLocationValid.value || sendingLocation.value || !isInboundChatWithin24Hours.value) return
+	if (props.composerLock) return
 
 	const payload = isSavedBusinessLocation.value
 		? { use_organization_location: true }
@@ -262,6 +324,7 @@ const sendLocation = async () => {
 			closeLocationModal()
 		}
 	} catch (error) {
+		reportRefusal(error)
 		toast.error(trans(error.response?.data?.message || 'Something went wrong'))
 	} finally {
 		sendingLocation.value = false
@@ -273,6 +336,7 @@ const appendMessageIntoBody = (form) => {
 }
 const sendMessage = async () => {
 	if (!isInboundChatWithin24Hours.value) return
+	if (props.composerLock) return
 	const messageText = (formTextInput.value ?? '').trim()
 	form.value.message = messageText || null
 	processingForm.value = true
@@ -315,6 +379,8 @@ const sendMessage = async () => {
 				await sendAudioMessage()
 			}
 
+			// الخادم فكّ الحجز مع الإرسال: لا طلب فكٍّ آخر حين يُمسح الصندوق.
+			replyLockClient.sent()
 			form.value.message = null
 			formTextInput.value = null
 			form.value.file = null
@@ -322,6 +388,7 @@ const sendMessage = async () => {
 			processingForm.value = false
 		} catch (error) {
 			processingForm.value = false
+			reportRefusal(error)
 			const failedTempId = form.value.tempMessageId
 			form.value.file = null
 			const msg = error.response?.data?.message
@@ -346,6 +413,7 @@ const sendMessage = async () => {
 
 const sendAudioMessage = async () => {
 	if (!isInboundChatWithin24Hours.value) return
+	if (props.composerLock) return
 	// isAudioRecording يبقى true بعد أول تسجيل، فكل رسالة نصية بعده تصل هنا
 	// بلا ملف — كانت تُرسل POST فارغاً يُسجَّل في السجلّ ثم يفشل.
 	if (!form2.value.file) return
@@ -604,6 +672,7 @@ const activeAttachment = computed(() => pendingAttachments.value[activeAttachmen
 
 const queueAttachments = (files) => {
 	if (!isInboundChatWithin24Hours.value || !files?.length) return
+	if (props.composerLock) return
 
 	const accepted = Array.from(files).map(buildAttachment).filter(Boolean)
 	if (!accepted.length) return
@@ -969,6 +1038,8 @@ const getSuggestion = async () => {
 }
 
 onMounted(() => {
+	window.addEventListener('pagehide', onReplyLockPageHide)
+	document.addEventListener('visibilitychange', onReplyLockVisibility)
 	document.addEventListener('click', handleClickOutside)
 	// على المستند لا على الملحن: واتساب يقبل اللصق والإفلات في مساحة المحادثة
 	// كلّها. والملحن لا يُركَّب إلا مع محادثة مفتوحة، فالنطاق صحيح.
@@ -988,6 +1059,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+	replyLockClient.leave()
+	window.removeEventListener('pagehide', onReplyLockPageHide)
+	document.removeEventListener('visibilitychange', onReplyLockVisibility)
 	document.removeEventListener('click', handleClickOutside)
 	document.removeEventListener('paste', handlePaste)
 	document.removeEventListener('dragenter', handleDragEnter)
@@ -1037,6 +1111,16 @@ onBeforeUnmount(() => {
 		<ShortcutsDropdown v-if="shortcutsOpen" :items="filteredShortcuts" :activeIndex="activeShortcutIndex"
 			@hover="setActiveShortcut" @select="(i) => applyShortcut(filteredShortcuts[i])" />
 		<div class="w-full overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
+			<!-- المحادثة مع زميل: لافتة القفل وحدها، فالقوالب تُرفض أيضاً (ReplyGuard). -->
+			<ChatOwnershipComposeBanner
+				v-if="composerLock"
+				:name="composerLock.name"
+				:code="composerLock.code"
+				:can-take-over="!!composerLock.canTakeOver"
+				:taking-over="!!takingOver"
+				@take-over="emit('takeOver')"
+			/>
+			<template v-if="!composerLock">
 			<Chat24HourComposeBanner
 				v-if="!isInboundChatWithin24Hours"
 				:sending-auth-template="sendingAuthTemplate"
@@ -1045,6 +1129,7 @@ onBeforeUnmount(() => {
 				@view-template="viewTemplate()"
 				@send-auth-template="sendAuthTemplate()"
 			/>
+			</template>
 			<UploadProgressIndicator
 				:jobs="currentUploadJobs"
 				:percent="currentUploadPercent"
@@ -1057,9 +1142,10 @@ onBeforeUnmount(() => {
 			/>
 			<!-- النافذة مغلقة: يُخفى الحقل كله (v-show لا v-if فيبقى textInputRef) — كان باهتاً معطّلاً
 			     يملأ المساحة تحت اللافتة، وزرّ القوالب فيه مكرّر ولا يعمل. -->
+			<!-- مع القفل يُخفى الحقل (‎!hidden يغلب flex) — v-show يبقى للنافذة وحدها. -->
 			<div v-show="isInboundChatWithin24Hours"
 				class="flex items-center py-4 md:py-2 pl-2 pr-2"
-				:class="processingForm ? 'bg-gray-200' : 'bg-white'">
+				:class="[processingForm ? 'bg-gray-200' : 'bg-white', composerLock ? '!hidden' : '']">
 				<div class="absolute">
 					<button type="button" @click="toggleEmojiPicker"> 😀 </button>
 					<div v-if="emojiPicker" class="absolute left-0 bottom-full" ref="emojiPickerRef">
@@ -1211,6 +1297,16 @@ onBeforeUnmount(() => {
 		<ShortcutsDropdown v-if="shortcutsOpen" :items="filteredShortcuts" :activeIndex="activeShortcutIndex"
 			@hover="setActiveShortcut" @select="(i) => applyShortcut(filteredShortcuts[i])" />
 		<div class="w-full overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
+			<!-- المحادثة مع زميل: لافتة القفل وحدها، فالقوالب تُرفض أيضاً (ReplyGuard). -->
+			<ChatOwnershipComposeBanner
+				v-if="composerLock"
+				:name="composerLock.name"
+				:code="composerLock.code"
+				:can-take-over="!!composerLock.canTakeOver"
+				:taking-over="!!takingOver"
+				@take-over="emit('takeOver')"
+			/>
+			<template v-if="!composerLock">
 			<Chat24HourComposeBanner
 				v-if="!isInboundChatWithin24Hours"
 				:sending-auth-template="sendingAuthTemplate"
@@ -1219,6 +1315,7 @@ onBeforeUnmount(() => {
 				@view-template="viewTemplate()"
 				@send-auth-template="sendAuthTemplate()"
 			/>
+			</template>
 			<UploadProgressIndicator
 				:jobs="currentUploadJobs"
 				:percent="currentUploadPercent"
@@ -1229,7 +1326,7 @@ onBeforeUnmount(() => {
 				@cancel="(job) => uploads.cancel(job.id)"
 				@dismiss="(job) => uploads.dismiss(job.id)"
 			/>
-			<div v-show="isInboundChatWithin24Hours" class="p-4">
+			<div v-show="isInboundChatWithin24Hours" class="p-4" :class="composerLock ? '!hidden' : ''">
 			<div>
 				<textarea ref="textInputRef" @focus="form.type = 'text'" @keydown="onComposeKeydown" @keydown.enter.exact.prevent="handleEnterKey"
 					class="w-full outline-none resize-none text-sm rounded-md p-2"

@@ -142,7 +142,7 @@ class ConversationHandoff
 
             // المساعد نفسه الذي يستعمله الإسناد اليدوي (الويب والتطبيق): نفس
             // سطر السجلّ ونفس «جديدة» حتى يفتحها.
-            $contact->assignToUserThroughTicket($user);
+            $contact->assignToUserThroughTicket($user, 'handoff');
 
             return [(int) $user->id, true];
         });

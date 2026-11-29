@@ -10,6 +10,8 @@ use App\Jobs\SendMediaJob;
 use App\Models\Contact;
 use App\Services\Messaging\Channel;
 use App\Services\Chat\ChunkedUploadService;
+use App\Services\Chat\ReplyGuard;
+use App\Services\Chat\ReplyRefusal;
 use App\Services\ContactService;
 use App\Services\PhoneService;
 use App\Services\SubscriptionService;
@@ -123,6 +125,14 @@ class ChunkedUploadController extends Controller
             $validated['upload_id']
         );
 
+        // المحادثة مع زميل («أول من يرد يستلم المحادثة»): لا تُقبل قطعة لن تُرسل.
+        // وزميل يكتب الآن («منع ردّين في الوقت نفسه») يمنع بدء الرفع وحده: رفعٌ
+        // بدأ قبل أن يكتب يكمل، فلا تُرمى قطع رُفعت.
+        $started = ChunkedUploadService::receivedCount($directory, (int) $validated['total']) > 0;
+        if ($refusal = app(ReplyGuard::class)->check($contact, $request->user(), lock: !$started)) {
+            return $refusal->apiResponse();
+        }
+
         ChunkedUploadService::storeChunk($directory, (int) $validated['index'], $request->file('chunk'));
 
         $total = (int) $validated['total'];
@@ -219,16 +229,20 @@ class ChunkedUploadController extends Controller
         // جهة على قناة غير واتساب: SendMediaJob لواتساب وحده.
         if (($contact->channel ?: Channel::WHATSAPP) !== Channel::WHATSAPP) {
             try {
-                $result = (new \App\Services\ChatService($organizationId))->sendStoredFileOnChannel(
+                $result = app(ReplyGuard::class)->send($contact, request()->user(), fn () => (new \App\Services\ChatService($organizationId))->sendStoredFileOnChannel(
                     $contact,
                     Storage::disk('local')->path($path),
                     $fileName,
                     $fileType,
                     $validated['caption'] ?? null,
                     ['user_id' => $userId, 'message_uuid' => $validated['msg_uuid'] ?? null]
-                );
+                ), lock: false);
             } finally {
                 Storage::disk('local')->delete($path);
+            }
+
+            if ($result instanceof ReplyRefusal) {
+                return $result->apiResponse();
             }
 
             if ($result instanceof JsonResponse) {
@@ -263,17 +277,27 @@ class ChunkedUploadController extends Controller
             [$path, $fileName] = [$prepared['path'], $prepared['file_name']];
         }
 
-        SendMediaJob::dispatch(
-            $organizationId,
-            $contact->uuid,
-            $fileType,
-            $fileName,
-            $path,
-            $userId,
-            null,
-            $validated['msg_uuid'] ?? null,
-            $validated['caption'] ?? null
-        )->onQueue('high');
+        $outcome = app(ReplyGuard::class)->send($contact, request()->user(), function () use ($organizationId, $contact, $fileType, $fileName, $path, $userId, $validated) {
+            SendMediaJob::dispatch(
+                $organizationId,
+                $contact->uuid,
+                $fileType,
+                $fileName,
+                $path,
+                $userId,
+                null,
+                $validated['msg_uuid'] ?? null,
+                $validated['caption'] ?? null
+            )->onQueue('high');
+
+            return null;
+        }, lock: false);
+
+        if ($outcome instanceof ReplyRefusal) {
+            Storage::disk('local')->delete($path);
+
+            return $outcome->apiResponse();
+        }
 
         return response()->json([
             'statusCode' => 200,

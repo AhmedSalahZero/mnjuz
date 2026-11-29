@@ -7,6 +7,8 @@ import SortDirectionToggle from '@/Components/SortDirectionToggle.vue'
 import TicketStatusToggle from '@/Components/TicketStatusToggle.vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import { chatUrlWithFilters } from '@/Composables/filteredChatArrivals'
+import { assigneeChip } from '@/Composables/conversationAssignee'
+import { useTrans } from '@/Composables/useTrans'
 import debounce from 'lodash/debounce'
 import { ref, watch, inject, computed, onMounted, onUnmounted, nextTick } from 'vue'
 
@@ -55,6 +57,11 @@ const props = defineProps({
 	connectedChannels: {
 		type: Array,
 		default: () => [],
+	},
+	// أعضاء الفريق مفهرسين بالرقم (teamMemberMap): اسم المسؤول على كل صفّ.
+	teamMembers: {
+		type: Object,
+		default: () => ({}),
 	},
 })
 
@@ -194,6 +201,13 @@ const getContactDisplayName = (metadata) => {
 const updateTotalUnreadMessages = inject('updateTotalUnreadMessages')
 
 const currentUserId = usePage().props.auth?.user?.id
+const trans = useTrans()
+
+/** من يحمل المحادثة على صفّها (أسماء الفريق من prop chatTeam). */
+function assigneeOf(contact) {
+	if (!props.ticketingIsEnabled) return null
+	return assigneeChip(contact?.ticket_assigned_to, props.teamMembers, currentUserId, trans('You'))
+}
 
 // محادثة مُسندة حديثاً لهذا الموظف ولم يفتحها بعد: نعرض إشارة "جديدة"
 // حتى لو كان عدد الرسائل غير المقروءة صفر.
@@ -581,7 +595,14 @@ watch(
 									class="self-start text-slate-500 text-xs">{{ formatTime(item.contact?.last_chat?.created_at) }}
 								</span>
 							</div>
-							<div v-if="item.contact?.last_chat?.deleted_at === null" class="flex justify-between">
+							<!--
+								السطر الثاني: معاينة آخر رسالة، وفي آخره من يحمل المحادثة
+								ثم عدد الجديد. التصنيفات تبقى في السطر الأول بألوانها،
+								والموظف بشارة رمادية فلا يلتبسان. الشارة تظهر ولو لم
+								تكن للصفّ رسالة أخيرة: المدير يسأل «مع من؟» لا «ماذا كُتب؟».
+							-->
+							<div data-test="row-line-2" class="flex justify-between gap-2">
+								<template v-if="item.contact?.last_chat?.deleted_at === null">
 								<div v-if="contentType(item.contact?.last_chat?.metadata) === 'text'"
 									class="text-slate-500 text-xs truncate self-end">
 									{{ content(item.contact?.last_chat?.metadata).text?.body ?? '' }}
@@ -683,10 +704,25 @@ watch(
 									class="text-slate-500 text-xs truncate self-end">
 									<span>{{ $t('Message') }}</span>
 								</div>
-								<span v-if="item.contact.unread_messages > 0"
-									class="bg-green-600 text-white rounded-md py-[1px] px-[8px] min-w-10 text-[10px] flex items-center justify-center">{{ item.contact.unread_messages }}</span>
-								<span v-else-if="isNewAssignment(item.contact)" :title="$t('New assignment')"
-									class="bg-green-600 rounded-full h-2.5 w-2.5 flex-shrink-0"></span>
+								</template>
+								<div class="flex items-center gap-1 shrink-0 ms-auto self-end">
+									<span v-if="assigneeOf(item.contact)" data-test="assignee-chip"
+										:title="assigneeOf(item.contact).title"
+										:data-inactive="assigneeOf(item.contact).active ? 'false' : 'true'"
+										class="inline-flex items-center gap-0.5 max-w-[6rem] rounded bg-slate-100 px-1.5 py-[1px] text-[10px] text-slate-600"
+										:class="assigneeOf(item.contact).active ? '' : 'opacity-60 line-through'">
+										<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" class="shrink-0" aria-hidden="true">
+											<path fill="currentColor" d="M12 12a5 5 0 1 0 0-10a5 5 0 0 0 0 10Zm0 2c-4.42 0-8 2.24-8 5v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1c0-2.76-3.58-5-8-5Z" />
+										</svg>
+										<span class="truncate">{{ assigneeOf(item.contact).label }}</span>
+									</span>
+									<template v-if="item.contact?.last_chat?.deleted_at === null">
+									<span v-if="item.contact.unread_messages > 0"
+										class="bg-green-600 text-white rounded-md py-[1px] px-[8px] min-w-10 text-[10px] flex items-center justify-center">{{ item.contact.unread_messages }}</span>
+									<span v-else-if="isNewAssignment(item.contact)" :title="$t('New assignment')"
+										class="bg-green-600 rounded-full h-2.5 w-2.5 flex-shrink-0"></span>
+									</template>
+								</div>
 							</div>
 						</div>
 					</div>

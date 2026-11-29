@@ -7,6 +7,8 @@ use App\Http\Controllers\Controller;
 use App\Jobs\SendMediaJob;
 use App\Models\Contact;
 use App\Services\Chat\ChunkedUploadService;
+use App\Services\Chat\ReplyGuard;
+use App\Services\Chat\ReplyRefusal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -54,6 +56,14 @@ class ChunkedUploadController extends Controller
         }
 
         $directory = ChunkedUploadService::directoryFor($organizationId, $userId, $validated['upload_id']);
+
+        // المحادثة مع زميل («أول من يرد يستلم المحادثة»): لا تُقبل قطعة لن تُرسل.
+        // وزميل يكتب الآن («منع ردّين في الوقت نفسه») يمنع بدء الرفع وحده: رفعٌ
+        // بدأ قبل أن يكتب يكمل، فلا تُرمى قطع رُفعت.
+        $started = ChunkedUploadService::receivedCount($directory, (int) $validated['total']) > 0;
+        if ($refusal = app(ReplyGuard::class)->check($contact, auth()->user(), lock: !$started)) {
+            return $refusal->webResponse();
+        }
 
         ChunkedUploadService::storeChunk($directory, (int) $validated['index'], $request->file('chunk'));
 
@@ -128,7 +138,15 @@ class ChunkedUploadController extends Controller
         $contact = Contact::where('uuid', $validated['contact_uuid'])->where('organization_id', $organizationId)->first();
 
         if ($contact && ($contact->channel ?: \App\Services\Messaging\Channel::WHATSAPP) !== \App\Services\Messaging\Channel::WHATSAPP) {
-            return $this->sendOnChannel($contact, $validated, $organizationId, $userId, $path, $fileName);
+            $outcome = app(ReplyGuard::class)->send($contact, auth()->user(), fn () => $this->sendOnChannel($contact, $validated, $organizationId, $userId, $path, $fileName), lock: false);
+
+            if ($outcome instanceof ReplyRefusal) {
+                \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
+
+                return $outcome->webResponse();
+            }
+
+            return $outcome;
         }
 
         // الصورة تُهيّأ لواتساب كما في الرفع العادي (ChatService): كانت تُرسل
@@ -143,17 +161,30 @@ class ChunkedUploadController extends Controller
             [$path, $fileName] = [$prepared['path'], $prepared['file_name']];
         }
 
-        SendMediaJob::dispatch(
-            $organizationId,
-            $validated['contact_uuid'],
-            $validated['file_type'],
-            $fileName,
-            $path,
-            $userId,
-            $validated['temp_message_id'] ?? null,
-            $validated['message_uuid'] ?? null,
-            $validated['caption'] ?? null
-        )->onQueue('high');
+        $queue = function () use ($organizationId, $validated, $fileName, $path, $userId) {
+            SendMediaJob::dispatch(
+                $organizationId,
+                $validated['contact_uuid'],
+                $validated['file_type'],
+                $fileName,
+                $path,
+                $userId,
+                $validated['temp_message_id'] ?? null,
+                $validated['message_uuid'] ?? null,
+                $validated['caption'] ?? null
+            )->onQueue('high');
+
+            return null;
+        };
+
+        // حجز الكتابة فُحص عند أول قطعة (أعلاه).
+        $outcome = $contact ? app(ReplyGuard::class)->send($contact, auth()->user(), $queue, lock: false) : $queue();
+
+        if ($outcome instanceof ReplyRefusal) {
+            \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
+
+            return $outcome->webResponse();
+        }
 
         return response()->json(['success' => true, 'completed' => true, 'received' => $total, 'total' => $total]);
     }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 use App\Events\ContactAiAssistanceUpdated;
+use App\Events\ConversationAssigneeChanged;
 use App\Helpers\DateTimeHelper;
 use App\Http\Traits\HasUuid;
 use App\Services\PhoneService;
@@ -745,14 +746,26 @@ class Contact extends Model
 	
     public function toggleTicketStatus(string $status)
     {
-		ChatTicket::where('contact_id', $this->id)
+        $previousAssignee = $this->latestTicketAssignee();
+
+        // «أول من يرد يستلم المحادثة»: الإغلاق وإعادة الفتح لا يسلبان المحادثة
+        // ممن يحملها — وإلا صارت لمن ضغط الزرّ ولم يعد صاحبها يردّ عليها.
+        $keepAssignee = $previousAssignee !== null
+            && \App\Services\Chat\ConversationOwnership::claimActive(Organization::find($this->organization_id))
+            && \App\Services\Chat\ConversationOwnership::isActiveMember((int) $this->organization_id, $previousAssignee);
+
+		$updated = ChatTicket::where('contact_id', $this->id)
             ->where('is_latest', true)
-            ->update([
+            ->update($keepAssignee ? ['status' => $status] : [
                 'status' => $status,
                 'assigned_to' => auth()->user()->id,
                 // الموظف الذي غيّر الحالة قد شاهد المحادثة بالفعل.
                 'assigned_seen' => true,
             ]);
+
+        if ($updated > 0 && !$keepAssignee) {
+            ConversationAssigneeChanged::announce((int) $this->organization_id, (int) $this->id, $previousAssignee, (int) auth()->id(), 'status');
+        }
 
         // عند الإغلاق نعلّم الرسائل الواردة كمقروءة حتى لا تظهر محادثات قديمة
         // كغير مقروءة عند إعادة فتحها لاحقاً (تظهر فقط الرسالة الجديدة).
@@ -786,15 +799,22 @@ class Contact extends Model
 		return $this->hasOne(ChatTicket::class, 'contact_id', 'id');
 	}
 	
-	public function assignToUserThroughTicket(User $user):void
+	/** @param string $via manual (الويب والتطبيق) | handoff (خطوة الأتمتة) — يصل مع البثّ. */
+	public function assignToUserThroughTicket(User $user, string $via = 'manual'):void
 	{
-		ChatTicket::where('contact_id', $this->id)
+		$previousAssignee = $this->latestTicketAssignee();
+
+		$updated = ChatTicket::where('contact_id', $this->id)
 			->where('is_latest', true)
 			->update([
 				'assigned_to' => $user->id,
 				// إسناد جديد لهذا الموظف: يظهر كمحادثة جديدة حتى يفتحها.
 				'assigned_seen' => false,
 			]);
+
+		if ($updated > 0) {
+			ConversationAssigneeChanged::announce((int) $this->organization_id, (int) $this->id, $previousAssignee, (int) $user->id, $via);
+		}
 		$ticketId = ChatTicketLog::insertGetId([
 			'contact_id' => $this->id,
 			'description' => 'Conversation was assigned to ' . $user->first_name . ' ' . $user->last_name,
@@ -807,6 +827,14 @@ class Contact extends Model
 			'entity_id' => $ticketId,
 			'created_at' =>  now()
 		]);
-		
+
+	}
+
+	/** من يحمل التذكرة الأحدث الآن (null: لا أحد أو لا تذكرة). */
+	private function latestTicketAssignee(): ?int
+	{
+		$assignee = ChatTicket::where('contact_id', $this->id)->where('is_latest', true)->value('assigned_to');
+
+		return $assignee !== null ? (int) $assignee : null;
 	}
 }

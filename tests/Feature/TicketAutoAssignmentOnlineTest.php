@@ -564,8 +564,9 @@ class TicketAutoAssignmentOnlineTest extends CycleTestCase
     public function test_the_settings_page_describes_the_online_rule_in_every_language(): void
     {
         $keys = [
-            'Distribute conversations among online team members. If no one is online, they wait in Unassigned.',
-            'Assign conversations in order to online agents only: agent 1, then 2, then 3, then back to 1.',
+            'Each new conversation goes to the online employee with the fewest open conversations.',
+            'New conversations go to online employees in turn: the first, then the second, then the third, then the first again.',
+            'An online employee is one who has the platform or the app open now, including the owner and managers. A conversation that arrives when nobody is online waits in Unassigned and is not assigned later by itself.',
         ];
 
         $page = file_get_contents(base_path('resources/js/Pages/User/Settings/Ticket.vue'));
@@ -578,6 +579,39 @@ class TicketAutoAssignmentOnlineTest extends CycleTestCase
             foreach ($keys as $key) {
                 $this->assertArrayHasKey($key, $translations, "{$locale}: {$key}");
                 $this->assertNotSame('', trim($translations[$key]), "{$locale}: {$key}");
+            }
+        }
+    }
+
+    /**
+     * تطبيق الجوال يقرأ ملفات اللغة نفسها من /api/translations/{locale}،
+     * فإعادة تسمية الأوضاع في الصفحة تضيف مفاتيح ولا تحذف القديمة.
+     */
+    public function test_the_old_assignment_mode_keys_stay_in_every_language_file(): void
+    {
+        $old = [
+            'Off',
+            'Auto',
+            'Round robin',
+            'All employees',
+            'Team members pick conversations manually from Unassigned folder.',
+            'Distribute conversations among online team members. If no one is online, they wait in Unassigned.',
+            'Assign conversations in order to online agents only: agent 1, then 2, then 3, then back to 1.',
+            'Show every conversation to all employees so anyone can reply.',
+            'Auto assignment',
+            'Use auto-assignment rules to evenly distribute chats among agents automatically.',
+            'Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.',
+        ];
+
+        // ما لم يكن في الملف قبل إعادة التسمية (28 نوفمبر)، فلا يُطلب بقاؤه.
+        $missingBefore = ['Round robin', 'All employees', 'Show every conversation to all employees so anyone can reply.'];
+        $complete = ['en', 'ar'];
+
+        foreach (['en', 'default_en', 'ar', 'fr', 'es', 'tr', 'sw'] as $locale) {
+            $translations = json_decode(file_get_contents(base_path("lang/{$locale}.json")), true);
+            $expected = in_array($locale, $complete, true) ? $old : array_diff($old, $missingBefore);
+            foreach ($expected as $key) {
+                $this->assertArrayHasKey($key, $translations, "{$locale}: old key «{$key}» was removed");
             }
         }
     }

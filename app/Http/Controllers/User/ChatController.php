@@ -147,16 +147,30 @@ class ChatController extends BaseController
 		if($template){
 			$res = $this->chatService()->sendTemplateMessage($request, $uuid);
 
-			$templateContact = Contact::where('uuid', $uuid)->first(['id', 'first_name', 'last_name', 'phone']);
-			ActivityLogger::log(
-				ActivityLogger::TEMPLATE_SENT,
-				$templateContact
-					? (trim(($templateContact->first_name ?? '') . ' ' . ($templateContact->last_name ?? '')) ?: $templateContact->phone)
-					: null,
-				'contact',
-				$templateContact->id ?? null,
-				['template' => $template->name ?? null]
-			);
+			// المحادثة مع زميل أو زميل يكتب فيها: لم يُرسل شيء، فلا «أُرسل قالب»
+			// في السجلّ، والسبب يصل للصفحة لتعرض القفل.
+			if (\App\Services\Chat\ReplyRefusal::isRefusalCode($res->code ?? null)) {
+				return Redirect::back()->with('status', [
+					'type' => 'error',
+					'message' => $res->message,
+					'code' => $res->code,
+					'res' => $res,
+				]);
+			}
+
+			// «أرسل قالباً» لما خرج فعلاً: لا لقالب رفضته Meta أو لم يصلها.
+			if (($res->success ?? null) === true) {
+				$templateContact = Contact::where('uuid', $uuid)->first(['id', 'first_name', 'last_name', 'phone']);
+				ActivityLogger::log(
+					ActivityLogger::TEMPLATE_SENT,
+					$templateContact
+						? (trim(($templateContact->first_name ?? '') . ' ' . ($templateContact->last_name ?? '')) ?: $templateContact->phone)
+						: null,
+					'contact',
+					$templateContact->id ?? null,
+					['template' => $template->name ?? null]
+				);
+			}
 		}else{
 			return Redirect::back()->with(
             'status', [
@@ -170,7 +184,8 @@ class ChatController extends BaseController
         return Redirect::back()->with(
             'status', [
                 'type' => $res->success === true ? 'success' : 'error', 
-                'message' => $res->success === true ? __('Message sent successfully!') : $res->message,
+                // انقطاع الشبكة يُرجع السبب في data.error.message بلا message.
+                'message' => $res->success === true ? __('Message sent successfully!') : ($res->message ?? $res->data->error->message ?? __('Something went wrong')),
                 'res' => $res
             ]
         );
@@ -190,7 +205,23 @@ class ChatController extends BaseController
 				'message' => __('Auth Template not found! .. Please Go To Settings -> General -> Auth Template To Edit It'),
 			], 400);
 		}
-		$contact = Contact::where('uuid', $uuid)->first();
+		// جهة المحادثة المفتوحة نفسها: من المنشأة الحالية، ويستطيع المرسل فتح
+		// محادثتها. الرقم يُرسَل إليه ويُنسخ إلى هذه المنشأة إن لم يكن فيها.
+		$contact = Contact::where('uuid', $uuid)->where('organization_id', $organizationId)->first();
+		if (!$contact) {
+			return response()->json([
+				'statusCode' => 404,
+				'success' => false,
+				'message' => __('Contact not found'),
+			], 404);
+		}
+		if (!$this->chatService()->canAccessConversation(auth()->user(), $contact)) {
+			return response()->json([
+				'statusCode' => 403,
+				'success' => false,
+				'message' => __('You are not allowed to access this conversation.'),
+			], 403);
+		}
 		$request->merge(['template_uuid' => $template->uuid, 'phone' => $contact->phone]);
 
 		// Pass saved auth template variables so the API can build template components (body/header/buttons params).

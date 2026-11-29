@@ -25,12 +25,14 @@
 					:hasMoreContacts="hasMoreContacts"
 					:isLoadingMoreContacts="isLoadingMoreContacts"
 					:connectedChannels="props.connectedChannels || []"
+					:teamMembers="teamMembers"
 					@load-more-contacts="loadMoreContacts" />
 			</div>
 			<div class="min-w-0 bg-cover flex flex-col chat-bg"
 				:class="contact ? 'h-screen md:w-[70%]' : 'md:h-screen md:w-[70%]'">
 				<ChatHeader v-if="contact" :ticketingIsEnabled="ticketingIsEnabled" :contact="contact"
-					:displayContactInfo="displayContactInfo" :ticket="ticket" :addon="addon"
+					:displayContactInfo="displayContactInfo" :ticket="currentTicket" :addon="addon"
+					:teamMembers="teamMembers" :canAssign="canAssignConversations"
 					@toggleView="toggleContactView" @deleteThread="deleteThread" @closeThread="closeThread" />
 				<div v-if="contact && !displayTemplate" class="flex-1 overflow-y-auto" ref="scrollContainer2">
 					<ChatThread v-if="!displayContactInfo && !loadingThread" :contactId="contact.id"
@@ -56,8 +58,12 @@
 					!displayTemplate
 				" class="w-full py-4">
 					<ChatForm :contact="contact" :simpleForm="simpleForm" :alwaysWideComposer="alwaysWideComposer" :chatLimitReached="isChatLimitReached"
+						:composerLock="composerLock" :takingOver="takingOver"
+						:replyLockEnabled="!!contact?.reply_state?.reply_lock_enabled"
+						:replyLockPingSeconds="contact?.reply_state?.reply_lock_ping_seconds"
 						@viewTemplate="displayTemplate = true" @newMessage="generateNewMessage"
-						@removeMessage="removeOptimisticMessage" />
+						@removeMessage="removeOptimisticMessage"
+						@replyRefused="onReplyRefused" @takeOver="takeOverConversation" />
 				</div>
 				<div v-if="displayTemplate && contact" class="flex-1 overflow-y-hidden">
 					<CampaignForm v-if="displayTemplate && contact" class="bg-white h-full" :contact="contact.uuid"
@@ -84,11 +90,14 @@ import Contact from '@/Components/ContactInfo.vue'
 import { router, usePage } from '@inertiajs/vue3'
 import { default as axios } from 'axios'
 import debounce from 'lodash/debounce'
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getOrJoinChatChannel } from '../../../echo'
 import { applyAiAssistanceUpdate } from '@/Composables/contactUpdates'
 import { mergeChatIntoThread } from '@/Composables/mergeChatIntoThread'
 import { holdArrival, shouldHoldArrival } from '@/Composables/filteredChatArrivals'
+import { applyAssigneeChange, teamMemberMap } from '@/Composables/conversationAssignee'
+import { composerLockFor } from '@/Composables/conversationOwnership'
+import { applyReplyLockEvent, REPLY_LOCKED, remoteLock, remoteLockFromRefusal } from '@/Composables/replyLock'
 import AppLayout from './../Layout/App.vue'
 const props = defineProps({
 	rows: Array,
@@ -123,6 +132,8 @@ const props = defineProps({
 	// القنوات المربوطة فعلاً — الفلتر لا يظهر إلّا مع أكثر من واحدة.
 	connectedChannels: { type: Array, default: () => [] },
 	channelFilter: { type: String, default: null },
+	// أسماء الفريق ومن يملك الإسناد ومن يرى الكل (ChatService::chatTeam) — مع التحميل الكامل.
+	chatTeam: { type: Object, default: null },
 })
 
 /** إلغاء اشتراك هذا المكوّن عند الـ unmount (لا نستدعي leave لتبقى القناة للمكوّنات الأخرى) */
@@ -166,6 +177,139 @@ const ticketingIsEnabled = ref(settings.value?.tickets?.active ?? false)
 const chatThread = ref(props.chatThread)
 const contact = ref(props.contact)
 const templates = ref(props.templates ?? [])
+
+// من يحمل كل محادثة: أسماء الفريق تأتي مع التحميل الكامل، والتغيّر لحظةً بلحظة
+// من ConversationAssigneeChanged. التذكرة نسخة محلية ليتبعها رأس المحادثة.
+const teamMembers = ref(teamMemberMap(props.chatTeam?.members))
+const canAssignConversations = ref(!!props.chatTeam?.can_assign)
+const seesAllConversations = ref(props.chatTeam?.sees_all !== false)
+const currentTicket = ref(props.ticket)
+const assigneeLastAt = {}
+const unsubscribeAssigneeUpdates = ref(null)
+
+watch(
+	() => props.chatTeam,
+	(team) => {
+		// الطلب الجزئي لا يحمله: يبقى ما وصل مع التحميل الكامل.
+		if (!team) return
+		teamMembers.value = teamMemberMap(team.members)
+		canAssignConversations.value = !!team.can_assign
+		seesAllConversations.value = team.sees_all !== false
+	},
+)
+watch(
+	() => props.ticket,
+	(newTicket) => {
+		currentTicket.value = newTicket
+	},
+)
+
+function onAssigneeChanged(event) {
+	const result = applyAssigneeChange(
+		{
+			rows: rows.value?.data ?? [],
+			ticket: currentTicket.value,
+			openContactId: contact.value?.id ?? null,
+			members: teamMembers.value,
+			lastAt: assigneeLastAt,
+		},
+		event,
+		{ currentUserId: props.user?.id, seesAll: seesAllConversations.value, statusFilter: props.status ?? 'all' },
+	)
+	if (result.removed && typeof rowCount.value === 'number') {
+		rowCount.value = Math.max(0, rowCount.value - 1)
+	}
+	if (result.ticket) {
+		currentTicket.value = result.ticket
+		// الإسناد الحيّ للمحادثة المفتوحة يسبق ما حُمّلت به ورفضاً سابقاً.
+		liveAssignee.value = result.ticket.assigned_to
+		replyRefusal.value = null
+	}
+}
+
+// «أول من يرد يستلم المحادثة»: صندوق الكتابة يُقفل حين تكون المحادثة مع زميل.
+// liveAssignee: undefined = لا حدث بعد للمحادثة المفتوحة (يُقرأ reply_state).
+const liveAssignee = ref(undefined)
+const replyRefusal = ref(null)
+const takingOver = ref(false)
+
+// «منع ردّين في الوقت نفسه»: زميل يكتب في المحادثة المفتوحة الآن، بساعة هذه
+// الصفحة. يأتي مع فتح المحادثة ومن البثّ ومن رفض الخادم، ويُخفى عند انتهائه.
+const replyingLock = ref(null)
+let replyingTimer = null
+let replyLockLastAt = 0
+const unsubscribeReplyLockUpdates = ref(null)
+
+function setReplyingLock(lock) {
+	clearTimeout(replyingTimer)
+	replyingTimer = null
+	replyingLock.value = lock
+	if (lock) {
+		replyingTimer = setTimeout(() => {
+			replyingLock.value = null
+		}, Math.max(0, lock.expiresAt - Date.now()))
+	}
+}
+
+function onReplyLockChanged(event) {
+	const next = applyReplyLockEvent(
+		{ lock: replyingLock.value, lastAt: replyLockLastAt },
+		event,
+		{ openContactId: contact.value?.id ?? null },
+	)
+	replyLockLastAt = next.lastAt
+	if (next.lock !== replyingLock.value) setReplyingLock(next.lock)
+}
+
+const composerLock = computed(() => composerLockFor({
+	replyState: contact.value?.reply_state ?? null,
+	assignedTo: liveAssignee.value,
+	members: teamMembers.value,
+	currentUserId: props.user?.id,
+	refusal: replyRefusal.value,
+	replying: replyingLock.value,
+}))
+
+watch(
+	() => contact.value?.id,
+	() => {
+		liveAssignee.value = undefined
+		replyRefusal.value = null
+		takingOver.value = false
+	},
+)
+// المحادثة نفسها أُعيد تحميلها (بعد «إسناد إليّ» مثلاً): reply_state الجديد هو الأحدث.
+watch(
+	() => contact.value?.reply_state,
+	(state) => {
+		liveAssignee.value = undefined
+		replyRefusal.value = null
+		// ومن يكتب فيها الآن كما عرفه الخادم عند فتحها.
+		replyLockLastAt = 0
+		setReplyingLock(remoteLock(state?.reply_lock, state?.server_time))
+	},
+	{ immediate: true },
+)
+
+const onReplyRefused = (body) => {
+	if (body?.code === REPLY_LOCKED) {
+		setReplyingLock(remoteLockFromRefusal(body))
+		return
+	}
+	replyRefusal.value = body
+}
+
+/** المالك أو المدير يأخذ المحادثة ثم يردّ (الخادم يُرجع الصفحة بـ reply_state جديد). */
+const takeOverConversation = () => {
+	if (!contact.value?.uuid || takingOver.value) return
+	takingOver.value = true
+	router.put('/tickets/' + contact.value.uuid + '/assign', { id: props.user?.id }, {
+		preserveScroll: true,
+		onFinish: () => {
+			takingOver.value = false
+		},
+	})
+}
 
 const hasMoreContacts = ref(props.hasMoreContacts)
 const nextContactsPage = ref(props.nextContactsPage)
@@ -588,7 +732,8 @@ const updateSidePanel = async (chat, statusChanged) => {
 				channel: currentChat.channel ?? 'whatsapp',
 				formatted_phone_number: currentChat.formatted_phone_number,
 				ticket_status: null,
-				ticket_assigned_to: null,
+				// الإسناد التلقائي يسبق البثّ، فالرسالة تحمل من استلمها للتوّ.
+				ticket_assigned_to: currentChat.ticket_assigned_to ?? null,
 			})
 		}
 
@@ -620,7 +765,7 @@ onMounted(() => {
 	try {
 		if (!props.organizationId) return
 
-		const { subscribe, subscribeContactUpdates } = getOrJoinChatChannel(
+		const { subscribe, subscribeContactUpdates, subscribeAssigneeUpdates, subscribeReplyLockUpdates } = getOrJoinChatChannel(
 			props.organizationId,
 			props.user.id,
 			// المشتركة لا prop الصفحة: ChatController لا يمرّر pusherSettings،
@@ -635,6 +780,10 @@ onMounted(() => {
 		unsubscribeContactUpdates.value = subscribeContactUpdates((event) => {
 			applyAiAssistanceUpdate(contact.value, event)
 		})
+		// اسم الموظف على الصفّ وفي رأس المحادثة يتبع الإسناد لحظةً بلحظة.
+		unsubscribeAssigneeUpdates.value = subscribeAssigneeUpdates(onAssigneeChanged)
+		// «فلان يكتب ردّاً الآن» في المحادثة المفتوحة.
+		unsubscribeReplyLockUpdates.value = subscribeReplyLockUpdates(onReplyLockChanged)
 
 		scrollToBottom()
 	} catch (error) {
@@ -652,6 +801,15 @@ onUnmounted(() => {
 			unsubscribeContactUpdates.value()
 		}
 		unsubscribeContactUpdates.value = null
+		if (typeof unsubscribeAssigneeUpdates.value === 'function') {
+			unsubscribeAssigneeUpdates.value()
+		}
+		unsubscribeAssigneeUpdates.value = null
+		if (typeof unsubscribeReplyLockUpdates.value === 'function') {
+			unsubscribeReplyLockUpdates.value()
+		}
+		unsubscribeReplyLockUpdates.value = null
+		clearTimeout(replyingTimer)
 	} catch (error) {
 		// تجاهل
 	}

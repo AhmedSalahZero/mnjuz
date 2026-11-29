@@ -211,6 +211,8 @@ export function getOrJoinChatChannel(organizationId, userId, broadcast) {
 
     const handlers = new Set();
     const contactHandlers = new Set();
+    const assigneeHandlers = new Set();
+    const replyLockHandlers = new Set();
 
     // معالج يرمي لا يمنع بقية المعالجات ولا يقطع الاستماع.
     const fanOut = (set, label) => (event) => {
@@ -226,8 +228,12 @@ export function getOrJoinChatChannel(organizationId, userId, broadcast) {
     channel.listen('NewChatEvent', fanOut(handlers, '[Echo NewChatEvent handler]'));
     // حالة جهة الاتصال تتغيّر من الخادم (مساعد الذكاء الاصطناعي) دون رسالة جديدة.
     channel.listen('ContactAiAssistanceUpdated', fanOut(contactHandlers, '[Echo ContactAiAssistanceUpdated handler]'));
+    // من يحمل المحادثة تغيّر (إسناد يدوي أو تلقائي أو من الأتمتة أو بالإغلاق).
+    channel.listen('ConversationAssigneeChanged', fanOut(assigneeHandlers, '[Echo ConversationAssigneeChanged handler]'));
+    // زميل بدأ يكتب ردّاً في المحادثة أو توقّف («منع ردّين في الوقت نفسه»).
+    channel.listen('ConversationReplyLockChanged', fanOut(replyLockHandlers, '[Echo ConversationReplyLockChanged handler]'));
 
-    const entry = { channel, handlers, contactHandlers };
+    const entry = { channel, handlers, contactHandlers, assigneeHandlers, replyLockHandlers };
     sharedChannelEntries.set(name, entry);
 
     return channelApi(entry);
@@ -236,6 +242,8 @@ export function getOrJoinChatChannel(organizationId, userId, broadcast) {
 /**
  * واجهة الاشتراك على قناة مشتركة: كل دالة تُرجع دالة إلغاء الاشتراك.
  * subscribe: رسائل المحادثات. subscribeContactUpdates: تحديثات جهة الاتصال.
+ * subscribeAssigneeUpdates: من يحمل المحادثة.
+ * subscribeReplyLockUpdates: من يكتب ردّاً في المحادثة الآن.
  */
 function channelApi(entry) {
     return {
@@ -246,6 +254,14 @@ function channelApi(entry) {
         subscribeContactUpdates(handler) {
             entry.contactHandlers.add(handler);
             return () => entry.contactHandlers.delete(handler);
+        },
+        subscribeAssigneeUpdates(handler) {
+            entry.assigneeHandlers.add(handler);
+            return () => entry.assigneeHandlers.delete(handler);
+        },
+        subscribeReplyLockUpdates(handler) {
+            entry.replyLockHandlers.add(handler);
+            return () => entry.replyLockHandlers.delete(handler);
         },
     };
 }

@@ -32,9 +32,11 @@ const KEYS = [
     'Contact fields work in the text, for example',
     'Leave it empty to send the default text.',
     'If a flow has a Transfer to an employee step with its own message, the customer may receive both.',
-    'Only conversations assigned to the employee count. Replying without assigning does not, so in the Off and All employees modes the message is sent only when nobody is online.',
+    'Only conversations assigned to the employee count. Replying without assigning does not, so in the Manual and Shared with everyone modes the message is sent only when nobody is online.',
     // مفتاح قديم يستعمله الكارت، وكان مترجماً في ar.json وحده.
     'Message text',
+    // مع «أول من يرد يستلم المحادثة» الرد يُسند، فيُحتسب.
+    'Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.',
 ]
 for (const file of ['ar', 'en', 'default_en', 'es', 'fr', 'sw', 'tr']) {
     const messages = JSON.parse(readFileSync(resolve(root, `lang/${file}.json`), 'utf8'))
@@ -82,20 +84,21 @@ import { createApp, h } from 'vue'
 import { createI18n } from 'vue-i18n'
 import Ticket from '@/Pages/User/Settings/Ticket.vue'
 
-const props = (tickets, busy) => ({
+const props = (tickets, busy, extra = {}) => ({
     rows: [], filters: {}, modules: [],
     settings: { metadata: JSON.stringify({ tickets }) },
     ratingSurvey: { active: false, message: '', button_label: '', cooldown_days: 30 },
     ratingLinkValidDays: 7, ratingMaxCooldownDays: 365, ratingButtonLabelMax: 20,
     markReadAfterAutoReply: true, alwaysWideComposer: false,
     busyNotice: busy,
+    ...extra,
 })
 const i18n = createI18n({ legacy: false, globalInjection: true, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })
 let app
-window.mountTicket = (tickets, busy) => {
+window.mountTicket = (tickets, busy, extra) => {
     if (app) app.unmount()
     window.__posts = []
-    app = createApp({ render: () => h(Ticket, props(tickets, busy)) })
+    app = createApp({ render: () => h(Ticket, props(tickets, busy, extra)) })
     app.use(i18n)
     app.mount('#host')
 }
@@ -146,8 +149,8 @@ try {
     await page.setContent(html, { waitUntil: 'load' })
 
     const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms))
-    const mount = async (tickets, notice) => {
-        await page.evaluate((t, b) => window.mountTicket(t, b), tickets, notice)
+    const mount = async (tickets, notice, extra = {}) => {
+        await page.evaluate((t, b, e) => window.mountTicket(t, b, e), tickets, notice, extra)
         await settle()
     }
     const card = () => page.evaluate((title) => {
@@ -260,6 +263,27 @@ try {
     await mount({ active: true }, busy({ active: true }))
     c = (await card()) ?? {}
     ok((c.text ?? '').includes(KEYS[7]), 'hint: only assigned conversations count')
+
+    // مع «أول من يرد يستلم المحادثة» في «يدوي» و«مشترك» الرد يُسند فيُحتسب؛
+    // وفي الوضعين الآخرين لا استلام بالرد، فالجملة كما كانت.
+    const CLAIM_HINT = KEYS[KEYS.length - 1]
+    for (const [mode, claim, expected] of [
+        ['shared', true, CLAIM_HINT], ['manual', true, CLAIM_HINT],
+        ['auto', true, KEYS[7]], ['round_robin', true, KEYS[7]],
+        ['shared', false, KEYS[7]], ['manual', false, KEYS[7]],
+    ]) {
+        await mount({ active: true, assignment_mode: mode }, busy({ active: true }), { claimOnReply: claim })
+        c = (await card()) ?? {}
+        const other = expected === CLAIM_HINT ? KEYS[7] : CLAIM_HINT
+        ok((c.text ?? '').includes(expected) && !(c.text ?? '').includes(other), `hint (${mode}, claim ${claim}): shows the right sentence`)
+    }
+
+    // يتبع المفتاح وهو يُقلب في الصفحة، لا ما حُفظ وحده.
+    await mount({ active: true, assignment_mode: 'shared' }, busy({ active: true }), { claimOnReply: false })
+    await page.evaluate(() => [...document.querySelectorAll('[role="switch"]')].find((el) => el.getAttribute('aria-label') === 'First reply takes the conversation')?.click())
+    await settle()
+    c = (await card()) ?? {}
+    ok((c.text ?? '').includes(CLAIM_HINT), 'hint follows the claim switch as it is flipped')
 
     // ── النص الافتراضي placeholder لا قيمة: الخانة الفارغة تُحفظ فارغة ──
     await mount({ active: true }, busy({ active: true, message: '' }))

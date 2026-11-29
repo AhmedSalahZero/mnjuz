@@ -206,6 +206,9 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::post('/chats', [App\Http\Controllers\User\ChatController::class, 'sendMessage'])->middleware('message.limit:web');
                 Route::post('/chats/open-by-phone', [App\Http\Controllers\User\ChatController::class, 'openByPhone']);
                 Route::post('/chats/{uuid}/read', [App\Http\Controllers\User\ChatController::class, 'markAsRead']);
+                // «منع ردّين في الوقت نفسه»: الصفحة تحجز المحادثة ما دام الموظف يكتب.
+                Route::post('/chats/{uuid}/reply-lock', [App\Http\Controllers\User\ReplyLockController::class, 'store'])->middleware('throttle:120,1,reply-lock');
+                Route::delete('/chats/{uuid}/reply-lock', [App\Http\Controllers\User\ReplyLockController::class, 'destroy'])->middleware('throttle:120,1,reply-lock');
 
                 // الرفع المجزّأ: كل قطعة طلب قصير، فلا يبلغ أي طلب مهلة
                 // الوكيل الأمامي مهما كبر الملف أو بطؤت الشبكة.

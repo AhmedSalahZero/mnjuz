@@ -1041,6 +1041,13 @@ GET /api/v1/settings/usage
 | 39 | `GET /settings/busy-notice` | الكل |
 | 40 | `POST /settings/busy-notice` | owner · manager |
 
+**من يرد على المحادثة (٢٩ نوفمبر)** — «أول من يرد يستلم المحادثة» و«منع ردّين في الوقت نفسه»، موثّقة في [MOBILE_CONVERSATION_OWNERSHIP.md](MOBILE_CONVERSATION_OWNERSHIP.md): `reply_state` في تفاصيل جهة الاتصال، ورفض الإرسال بـ `409`، وحدثان جديدان على قناة المستخدم.
+
+| # | النقطة | الصلاحية |
+|---|---|---|
+| 41 | `POST /chats/{id\|uuid}/reply-lock` | الكل |
+| 42 | `DELETE /chats/{id\|uuid}/reply-lock` | الكل |
+
 ---
 
 ## ملاحظات للتنفيذ

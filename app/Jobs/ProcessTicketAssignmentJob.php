@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Events\ConversationAssigneeChanged;
 use App\Helpers\DateTimeHelper;
 use App\Models\ChatLog;
 use App\Models\ChatTicket;
@@ -189,6 +190,9 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
 
         ChatTicket::syncLatestFlag($this->contactId, (int) $ticket->id);
 
+        // داخل المعاملة: يُبثّ بعد الحفظ فقط (ShouldDispatchAfterCommit).
+        ConversationAssigneeChanged::announce((int) $this->organizationId, (int) $this->contactId, null, $assignedTo !== null ? (int) $assignedTo : null, 'auto');
+
         // ✅ Log التذكرة
         $ticketLogId = ChatTicketLog::insertGetId([
             'contact_id' => $this->contactId,
@@ -214,6 +218,7 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
     {
         $reassignOnReopen = $settings->tickets->reassign_reopened_chats ?? false;
         $autoAssignment = $settings->tickets->auto_assignment ?? false;
+        $previousAssignee = $ticket->assigned_to !== null ? (int) $ticket->assigned_to : null;
 
         // ✅ إعادة التعيين إذا كانت مفعلة
         if ($reassignOnReopen) {
@@ -237,6 +242,14 @@ class ProcessTicketAssignmentJob implements ShouldQueue, ShouldBeUnique
         $ticket->status = 'open';
         $ticket->updated_at = now();
         $ticket->save();
+
+        ConversationAssigneeChanged::announce(
+            (int) $this->organizationId,
+            (int) $this->contactId,
+            $previousAssignee,
+            $ticket->assigned_to !== null ? (int) $ticket->assigned_to : null,
+            'reopen'
+        );
 
         // ✅ Log إعادة الفتح
         $ticketLogId = ChatTicketLog::insertGetId([

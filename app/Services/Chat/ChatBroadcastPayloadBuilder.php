@@ -50,17 +50,44 @@ class ChatBroadcastPayloadBuilder
             $item = $chat[0];
             $item = is_array($item) ? $item : (array) $item;
             if (($item['type'] ?? null) === 'chat' && array_key_exists('value', $item)) {
-                $item['value'] = $this->buildMinimalValue($item['value'], $organizationId, $isNewContact);
+                $item['value'] = $this->withTicketAssignee($this->buildMinimalValue($item['value'], $organizationId, $isNewContact));
             }
             return [$item];
         }
 
         if (is_array($chat) && array_key_exists('value', $chat)) {
-            $chat['value'] = $this->buildMinimalValue($chat['value'], $organizationId, $isNewContact);
+            $chat['value'] = $this->withTicketAssignee($this->buildMinimalValue($chat['value'], $organizationId, $isNewContact));
             return $chat;
         }
 
         return is_array($chat) ? $chat : [];
+    }
+
+    /**
+     * من يحمل المحادثة، مع الرسالة الواردة في البثّ وحده (لا في ردود الـAPI
+     * التي تبني الرسائل واحدة واحدة عبر buildMinimalValue).
+     *
+     * صفّ المحادثة الجديدة في القائمة يُبنى من هذه الرسالة، وكان المسند إليه
+     * يُكتب null ثابتاً فلا يظهر اسم الموظف حتى تُحمَّل الصفحة. الإسناد التلقائي
+     * يسبق البثّ (ProcessTicketAssignmentJob::dispatchSync قبل NewChatEvent)
+     * فالقيمة هنا هي ما كُتب للتوّ.
+     *
+     * @param  array<string, mixed>  $value
+     * @return array<string, mixed>
+     */
+    private function withTicketAssignee(array $value): array
+    {
+        if (($value['type'] ?? null) !== 'inbound' || empty($value['contact_id'])) {
+            return $value;
+        }
+
+        $assignee = DB::table('chat_tickets')
+            ->where('contact_id', $value['contact_id'])
+            ->where('is_latest', true)
+            ->value('assigned_to');
+        $value['ticket_assigned_to'] = $assignee !== null ? (int) $assignee : null;
+
+        return $value;
     }
 
     /**
