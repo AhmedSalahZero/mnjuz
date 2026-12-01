@@ -63,6 +63,7 @@
             <p>{{ __('Please contact the account owner to renew the subscription.') }}</p>
         @endif
 
+        <p class="foot"><a href="{{ url('/chats') }}">{{ __('Try again') }}</a></p>
         <p class="foot"><a href="{{ url('/logout') }}">{{ __('Logout') }}</a></p>
     </div>
 </body>

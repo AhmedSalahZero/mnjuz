@@ -107,6 +107,10 @@ class SubscriptionEndTimeTest extends MobileChannelsTestCase
     /** صفحات الويب المحميّة بـ check.subscription تحوّل إلى الفوترة في الموعد نفسه. */
     public function test_the_web_app_sends_an_ended_subscription_to_billing(): void
     {
+        // باقة بسعر ولا رصيد يغطّيها: لا يجدّدها فتح الصفحة.
+        Setting::updateOrCreate(['key' => 'is_tax_inclusive'], ['value' => '0']);
+        $this->plan->update(['price' => 575]);
+
         $web = fn () => $this->actingAs($this->owner, 'user')
             ->withSession(['current_organization' => $this->organization->id]);
 

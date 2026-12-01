@@ -21,10 +21,10 @@ class CheckSubscriptionStatus
             if ($user->role === 'user') {
                 $subscriptionService = new SubscriptionService();
                 $organizationId = session()->get('current_organization');
-                //$activate = $subscriptionService::activateSubscriptionIfInactiveAndExpiredWithCredits($organizationId);
 
-                // Check subscription has been activated and it is inactive
-                if (!$subscriptionService::isSubscriptionActive($organizationId)) {
+                // An ended subscription is renewed here when the balance covers it.
+                if (!$subscriptionService::isSubscriptionActive($organizationId)
+                    && !$subscriptionService::renewEndedFromBalance((int) $organizationId)) {
                     return to_route('user.billing.index');
                 }
             }

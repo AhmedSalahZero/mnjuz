@@ -60,7 +60,7 @@ class AgentExpiredSubscriptionTest extends TestCase
     private function subscription(string $status, $validUntil): void
     {
         $plan = SubscriptionPlan::create([
-            'name' => 'Plan', 'price' => 0, 'period' => 'monthly',
+            'name' => 'Plan', 'price' => 575, 'period' => 'monthly',
             'metadata' => json_encode(['message_limit' => -1]),
         ]);
 
@@ -170,7 +170,7 @@ class AgentExpiredSubscriptionTest extends TestCase
         $this->subscription('active', now()->addMonth());
         $this->asAgent();
 
-        $response = $this->get('/billing');
+        $response = $this->get('/settings/usage');
 
         $response->assertStatus(403);
         $response->assertDontSee(__('The organization subscription has expired'), false);

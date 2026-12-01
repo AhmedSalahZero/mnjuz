@@ -102,42 +102,42 @@ class SubscriptionService
     /**
      * تجديد الاشتراك من رصيد الحساب متى كفى الرصيد.
      *
+     * @param  bool  $useSessionCoupon  هل يُحسب كوبون الجلسة؟ انظر renewEndedFromBalance.
      * @return \App\Models\BillingInvoice|false الفاتورة الصادرة، أو false إن لم يُجدَّد.
      */
-    public static function activateSubscriptionIfInactiveAndExpiredWithCredits($organizationId, $userId = 0)
+    public static function activateSubscriptionIfInactiveAndExpiredWithCredits($organizationId, $userId = 0, bool $useSessionCoupon = true)
     {
+        // فحص بلا قفل أولاً: المنشأة التي لا تُجدَّد لا تقفل صفّها مع كل طلب.
         $subscription = Subscription::where('organization_id', $organizationId)->first();
 
-        // تُستدعى الآن من أمر مجدوَل يمرّ على كل المنشآت، فصفّ ناقص عند واحدة
-        // لا يصحّ أن يُسقط الدفعة كلّها.
-        if (!$subscription || !$subscription->plan_id) {
+        if (!self::renewalDetails($subscription, $useSessionCoupon)) {
             return false;
         }
 
-        // الاشتراك السارِي لا يُجدَّد قبل أوانه — إلّا التجربة.
+        // ثم قفل الصفّ وإعادة الفحص. بلا القفل يقرأ طلبان في اللحظة نفسها
+        // الاشتراك منتهياً، فيُخصم ثمن الباقة مرّتين.
         //
-        // كان الشرط `valid_until >= now()` وحده، فأي دفعة أثناء تجربة سارية
-        // تسقط: ومن يشترك يفعل ذلك **قبل** انتهاء تجربته لا بعدها. النتيجة أن
-        // الحالة الطبيعية كانت هي الحالة المرفوضة.
-        if ($subscription->status !== 'trial' && !$subscription->hasEnded()) {
+        // الفحص الثاني على الصفّ المقفول نفسه: القراءة العادية داخل معاملة
+        // خارجية قد تُعيد نسخة أقدم من القفل.
+        $invoice = DB::transaction(function () use ($organizationId, $userId, $useSessionCoupon) {
+            $locked = Subscription::where('organization_id', $organizationId)->lockForUpdate()->first();
+            $billingDetails = self::renewalDetails($locked, $useSessionCoupon);
+
+            return $billingDetails
+                ? self::createBillingInvoice($billingDetails, $organizationId, $locked->plan_id, $userId)
+                : null;
+        });
+
+        if (!$invoice) {
             return false;
         }
-
-        $planId = $subscription->plan_id;
-        $billingDetails = self::calculateSubscriptionBillingDetails($organizationId, $planId);
-
-        if ($billingDetails['amountDue'] != 0) {
-            return false;
-        }
-
-        $invoice = self::createBillingInvoice($billingDetails, $organizationId, $planId, $userId);
 
         $team = Team::where('organization_id', $organizationId)
             ->whereIn('role', ['owner', 'manager'])
             ->orderByRaw("FIELD(role, 'owner', 'manager')")
             ->first();
         $user = $team ? User::where('id', $team->user_id)->first() : null;
-        $plan = SubscriptionPlan::where('id', $planId)->first();
+        $plan = SubscriptionPlan::where('id', $invoice->plan_id)->first();
 
         // التجديد تمّ وحُفظ؛ فشل البريد لا يصحّ أن يُلغيه.
         if ($user && $plan) {
@@ -152,6 +152,72 @@ class SubscriptionService
         }
 
         return $invoice;
+    }
+
+    /**
+     * تجديد تلقائي عند فتح صفحة، إن انتهى الاشتراك والرصيد يغطّيه.
+     *
+     * الأمر المجدوَل يجدّد كل دقيقة، وهذا لمن يفتح المنصة قبله.
+     *
+     * - كوبون الجلسة لا يُحسب: اختاره المستخدم لشراء باقة، لا لهذا التجديد.
+     * - لا يرمي خطأً: الصفحة تبقى على مسارها المعتاد إن تعذّر التجديد.
+     *
+     * @return bool هل الاشتراك ساري الآن؟
+     */
+    public static function renewEndedFromBalance(int $organizationId): bool
+    {
+        try {
+            $invoice = self::activateSubscriptionIfInactiveAndExpiredWithCredits($organizationId, 0, false);
+
+            if ($invoice) {
+                Log::info('Subscription renewed from account balance', [
+                    'organization_id' => $organizationId,
+                    'invoice_id' => $invoice->id,
+                    'plan_id' => $invoice->plan_id,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::error('Subscription renewal from balance failed', [
+                'organization_id' => $organizationId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        // يُقرأ من جديد: قد يكون طلب آخر هو الذي جدّده.
+        return self::isSubscriptionActive((string) $organizationId);
+    }
+
+    /** حساب تجديد الاشتراك، أو null إن لم يكن مستحقّاً أو لم يكفِ الرصيد. */
+    private static function renewalDetails(?Subscription $subscription, bool $useSessionCoupon): ?array
+    {
+        // تُستدعى من أمر مجدوَل يمرّ على كل المنشآت، فصفّ ناقص عند واحدة
+        // لا يصحّ أن يُسقط الدفعة كلّها.
+        if (!$subscription || !$subscription->plan_id) {
+            return null;
+        }
+
+        // الاشتراك السارِي لا يُجدَّد قبل أوانه — إلّا التجربة.
+        //
+        // كان الشرط `valid_until >= now()` وحده، فأي دفعة أثناء تجربة سارية
+        // تسقط: ومن يشترك يفعل ذلك **قبل** انتهاء تجربته لا بعدها. النتيجة أن
+        // الحالة الطبيعية كانت هي الحالة المرفوضة.
+        if ($subscription->status !== 'trial' && !$subscription->hasEnded()) {
+            return null;
+        }
+
+        // باقة محذوفة: لا سعر لها ولا مدّة، فلا تُجدَّد.
+        if (!SubscriptionPlan::where('id', $subscription->plan_id)->exists()) {
+            return null;
+        }
+
+        $billingDetails = self::calculateSubscriptionBillingDetails(
+            $subscription->organization_id,
+            $subscription->plan_id,
+            null,
+            $useSessionCoupon
+        );
+
+        return $billingDetails['amountDue'] == 0 ? $billingDetails : null;
     }
 
     /**
@@ -319,7 +385,7 @@ class SubscriptionService
         });
     }
 
-    public static function calculateSubscriptionBillingDetails($organizationId, $selectedPlanId, ?string $couponCode = null)
+    public static function calculateSubscriptionBillingDetails($organizationId, $selectedPlanId, ?string $couponCode = null, bool $useSessionCoupon = true)
     {
         $currentSubscription = Subscription::where('organization_id', $organizationId)->first();
         $subscriptionStatus = $currentSubscription->status;
@@ -394,7 +460,7 @@ class SubscriptionService
             // عند التفعيل كان يراها فارغة ويطلب السعر كاملاً بينما حُصِّل
             // المخفَّض — فيظهر فرقٌ يُسقط التفعيل بلا خطأ. تمريره صراحةً يجعل
             // الحسابين متطابقين مهما اختلف السياق.
-            $couponCode = $couponCode ?: session('applied_coupon');
+            $couponCode = $couponCode ?: ($useSessionCoupon ? session('applied_coupon') : null);
             $couponData = \App\Models\Coupon::where('code', $couponCode)
                 ->where('status', 'active')
                 ->whereNull('deleted_at')
@@ -520,7 +586,10 @@ class SubscriptionService
         $subscription = Subscription::where('organization_id', $organizationId)->first();
 
         if ($subscription) {
-            $subscriptionEndDate = Carbon::parse($subscription->valid_until)->endOfDay();
+            // القيمة الخام (UTC) كما هي now() أدناه. الـ accessor بتوقيت المنشأة:
+            // نهاية 22:00 UTC تصير 01:00 من اليوم التالي في الرياض، فيُحسب يومٌ
+            // باقٍ لاشتراك انتهى ويُضاف رصيده للعميل.
+            $subscriptionEndDate = Carbon::parse($subscription->getRawOriginal('valid_until'))->endOfDay();
             
             if ($subscriptionEndDate->isPast()) {
                 return 0;

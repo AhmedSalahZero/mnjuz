@@ -52,9 +52,21 @@ class RestrictOrganizationAgent
         // فنقول له ما وقع فعلاً، ومن يستطيع تجديده. رُصد على منشأة انتهى
         // اشتراكها فوقفت موظّفتها أمام رسالة لا تدلّها على شيء.
         if (!SubscriptionService::isSubscriptionActive($organizationId)) {
+            // الرصيد يغطّي التجديد: يُجدَّد ويعود الموظف إلى عمله. يلزم هنا
+            // لأن /billing خارج check.subscription.
+            if (SubscriptionService::renewEndedFromBalance((int) $organizationId)) {
+                return redirect('/chats');
+            }
+
             return response()->view('errors.subscription-expired', [
                 'renewers' => $this->whoCanRenew((int) $organizationId),
             ], 403);
+        }
+
+        // الاشتراك ساري والموظف على /billing: وصلها من صفحة الانتهاء ثم جُدّد
+        // الاشتراك وهي مفتوحة، فتحديثها يعيده إلى المحادثات.
+        if ($path === 'billing' && $request->isMethod('get')) {
+            return redirect('/chats');
         }
 
         abort(403, __('You do not have permission to access this section.'));
