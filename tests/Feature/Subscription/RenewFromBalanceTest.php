@@ -188,6 +188,57 @@ class RenewFromBalanceTest extends MobileChannelsTestCase
         $this->assertSame(5750.0, $this->remaining());
     }
 
+    /** قراءة الاشتراك التي يُبنى عليها الخصم تقفل الصفّ، فيتوقّف الطلب الثاني عندها. */
+    public function test_the_row_is_locked_before_the_charge(): void
+    {
+        $this->balance(6325);
+        $this->ended();
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) {
+            $queries[] = strtolower($query->sql);
+        });
+
+        $this->artisan('subscriptions:renew-from-credits')->assertSuccessful();
+
+        $first = fn (string ...$parts) => collect($queries)
+            ->search(fn ($sql) => collect($parts)->every(fn ($part) => str_contains($sql, $part)));
+        $lock = $first('subscriptions', 'for update');
+        $charge = $first('insert into', 'billing_invoices');
+
+        $this->assertIsInt($lock);
+        $this->assertIsInt($charge);
+        $this->assertLessThan($charge, $lock);
+    }
+
+    /**
+     * الصفحة تُفتح في ثانية الانتهاء نفسها. حدود الشهر تُحسب بالثواني الكاملة،
+     * فكان الاشتراك يُجدَّد منتهياً ويُحمل استهلاكه كأنه ما زال سارياً.
+     */
+    public function test_the_renewal_waits_for_the_second_after_the_end_and_carries_no_usage(): void
+    {
+        $this->plan->update(['metadata' => json_encode(['message_limit' => 100])]);
+        $this->balance(6325);
+        $this->endsAt('2026-12-30 16:00:01', '2026-12-10 10:00:00');
+        $contact = $this->whatsappContact();
+        for ($i = 0; $i < 100; $i++) {
+            DB::table('chats')->insert([
+                'uuid' => (string) \Illuminate\Support\Str::uuid(),
+                'organization_id' => $this->organization->id, 'contact_id' => $contact->id,
+                'type' => 'outbound', 'status' => 'sent', 'metadata' => '{}',
+                'created_at' => '2026-12-15 10:00:00',
+            ]);
+        }
+
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-30 16:00:01.900000'));
+        $this->web($this->owner)->get('/settings/usage')->assertRedirect(route('user.billing.index'));
+        $this->assertSame(0, $this->invoices());
+
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-30 16:00:02'));
+        $this->web($this->owner)->get('/settings/usage')->assertOk();
+        $this->assertSame(1, $this->invoices());
+        $this->assertNull(DB::table('subscriptions')->where('organization_id', $this->organization->id)->value('carried_usage'));
+    }
+
     // ------------------------------------------------- الويب
 
     public function test_an_agent_opens_the_chats_when_the_balance_covers_the_renewal(): void
@@ -346,5 +397,62 @@ class RenewFromBalanceTest extends MobileChannelsTestCase
 
         $this->assertSame('1,300.00', $before);
         $this->assertSame($before, $quote());
+    }
+
+    /**
+     * ترقية بعد الدفع بخمس دقائق: الرصيد هو ما دُفع بالضبط، في أي توقيت،
+     * ومن المتصفّح (بجلسة) ومن webhook (بلا جلسة).
+     *
+     * @dataProvider timezones
+     */
+    public function test_the_unused_credit_is_never_more_than_what_was_paid(string $timezone, string $start, string $end): void
+    {
+        DB::table('organizations')->where('id', $this->organization->id)
+            ->update(['metadata' => json_encode(['timezone' => $timezone])]);
+        BillingInvoice::create([
+            'organization_id' => $this->organization->id, 'plan_id' => $this->plan->id,
+            'subtotal' => 575, 'tax_type' => 'inclusive', 'total' => 575,
+        ]);
+        $this->endsAt($end, $start);
+        $this->travelTo(\Carbon\Carbon::parse($start)->addMinutes(5));
+        $credit = fn () => SubscriptionService::calculateSubscriptionBillingDetails($this->organization->id, $this->plan->id)['credit']['new'];
+
+        session()->forget('current_organization');
+        $this->assertSame('575.00', $credit());
+
+        session()->put('current_organization', $this->organization->id);
+        $this->assertSame('575.00', $credit());
+    }
+
+    public static function timezones(): array
+    {
+        return [
+            'Riyadh' => ['Asia/Riyadh', '2026-11-23 22:00:01', '2026-12-23 22:00:01'],
+            'New York, early' => ['America/New_York', '2026-11-23 02:00:01', '2026-12-23 02:00:01'],
+            'New York, late' => ['America/New_York', '2026-11-23 22:00:01', '2026-12-23 22:00:01'],
+            'New York, clock change' => ['America/New_York', '2026-10-15 12:00:00', '2026-11-15 12:00:00'],
+            'Cairo, clock change' => ['Africa/Cairo', '2026-10-15 12:00:00', '2026-11-15 12:00:00'],
+        ];
+    }
+
+    /** بداية الاشتراك بعد ساعة نهايته بثلاث ساعات (20 منشأة في الإنتاج): المعروض هو المحسوب بعد الدفع. */
+    public function test_the_credit_shown_is_the_credit_at_activation(): void
+    {
+        DB::table('organizations')->where('id', $this->organization->id)
+            ->update(['metadata' => json_encode(['timezone' => 'Asia/Riyadh'])]);
+        BillingInvoice::create([
+            'organization_id' => $this->organization->id, 'plan_id' => $this->plan->id,
+            'subtotal' => 6900, 'tax_type' => 'inclusive', 'total' => 6900,
+        ]);
+        $this->endsAt('2026-12-19 15:06:39', '2025-12-19 18:06:39');
+        $this->travelTo('2026-12-02 10:00:00');
+        $credit = fn () => SubscriptionService::calculateSubscriptionBillingDetails($this->organization->id, $this->plan->id)['credit']['new'];
+
+        session()->put('current_organization', $this->organization->id);
+        $shown = $credit();
+        session()->forget('current_organization');
+
+        $this->assertSame('322.25', $shown);
+        $this->assertSame($shown, $credit());
     }
 }

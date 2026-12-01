@@ -201,7 +201,10 @@ class SubscriptionService
         // كان الشرط `valid_until >= now()` وحده، فأي دفعة أثناء تجربة سارية
         // تسقط: ومن يشترك يفعل ذلك **قبل** انتهاء تجربته لا بعدها. النتيجة أن
         // الحالة الطبيعية كانت هي الحالة المرفوضة.
-        if ($subscription->status !== 'trial' && !$subscription->hasEnded()) {
+        //
+        // بالثانية الكاملة كما يحسب PlanUsage::carryOver: التجديد في ثانية
+        // الانتهاء نفسها كان يحمل استهلاك الشهر السابق إلى الجديد.
+        if ($subscription->status !== 'trial' && !$subscription->hasEnded(now()->startOfSecond())) {
             return null;
         }
 
@@ -575,8 +578,10 @@ class SubscriptionService
     private static function subscriptionPeriodInDays($organizationId)
     {
         $subscription = Subscription::where('organization_id', $organizationId)->first();
-        $subscriptionStartDate = Carbon::parse($subscription->start_date);
-        $subscriptionEndDate = Carbon::parse($subscription->valid_until);
+        // القيمتان الخام (UTC) كالأيام الباقية. الـ accessor بلا جلسة (webhook)
+        // يعطي البداية UTC والنهاية بتوقيت المنشأة، فتختلف أيام الفترة والرصيد.
+        $subscriptionStartDate = Carbon::parse($subscription->getRawOriginal('start_date'));
+        $subscriptionEndDate = Carbon::parse($subscription->getRawOriginal('valid_until'));
 
         return $subscriptionStartDate->diffInDays($subscriptionEndDate);
     }
