@@ -28,7 +28,16 @@ chmod -R 775 storage
 chmod -R 775 bootstrap/cache
 chmod 777 -R storage/*
 echo ">>> Installing dependencies"
-$(which php) $(which composer) install --no-interaction --prefer-dist --optimize-autoloader
+# السيرفر على PHP 8.4 وليس عليه إضافة grpc.
+# - inertiajs/inertia-laravel 0.6 تشترط PHP حتى 8.3 فقط، وتعمل على 8.4.
+# - google/cloud-firestore تشترط ext-grpc، والسيرفر يعمل بدونها من قبل.
+# بدون التجاهل يرفض composer التثبيت، ويبقى vendor على نسخ قديمة.
+# فشل التثبيت يوقف النشر قبل الترحيلات.
+if ! $(which php) $(which composer) install --no-interaction --prefer-dist --optimize-autoloader \
+    --ignore-platform-req=php --ignore-platform-req=ext-grpc; then
+    echo ">>> composer install failed: deploy stopped before migrate"
+    exit 1
+fi
 
 $(which php) artisan migrate --force
 $(which php) artisan optimize:clear
