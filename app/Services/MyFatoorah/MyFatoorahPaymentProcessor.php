@@ -36,6 +36,7 @@ class MyFatoorahPaymentProcessor
         $planId = $context['plan_id'] ?? null;
         $couponCode = $context['coupon_code'] ?? null;
         $topupCouponRef = $context['topup_coupon_ref'] ?? null;
+        $quote = $context['quote'] ?? null;
 
         if ($paymentId === '' || $organizationId <= 0) {
             Log::warning('MyFatoorah payment context incomplete', $context);
@@ -63,7 +64,8 @@ class MyFatoorahPaymentProcessor
             $userId,
             $planId,
             $couponCode,
-            $topupCouponRef
+            $topupCouponRef,
+            $quote
         ) {
             $payment = BillingPayment::create([
                 'organization_id' => $organizationId,
@@ -97,7 +99,7 @@ class MyFatoorahPaymentProcessor
 
             $invoice = $isTopUpPayment
                 ? $this->subscriptionService->activateSubscriptionIfInactiveAndExpiredWithCredits($organizationId, $userId)
-                : $this->subscriptionService->updateSubscriptionPlan($organizationId, (int) $planId, $userId, $couponCode);
+                : $this->subscriptionService->updateSubscriptionPlan($organizationId, (int) $planId, $userId, $couponCode, quote: $quote);
 
             // الفاتورة تصدر بعد الدفعة في نفس المعاملة، فنربطها الآن. بلا ذلك
             // تبقى الدفعة بلا فاتورة فلا تُرحَّل إلى منصة الفوترة.
@@ -206,6 +208,8 @@ class MyFatoorahPaymentProcessor
                 'coupon_code' => $planId !== null ? (session('applied_coupon') ?: null) : null,
                 // حجز كوبون «إضافة دفعة»: يُسوّى خصمُه بعد التأكيد.
                 'topup_coupon_ref' => $context['coupon_ref'] ?? null,
+                // رصيد الأيام الباقية الذي خُصم من السعر، لشراء الباقة وحده.
+                'quote' => $planId !== null ? ($context['quote'] ?? null) : null,
             ]),
             'CallBackUrl' => url('/payment/myfatoorah/success'),
             'ErrorUrl' => url('/payment/myfatoorah/error'),

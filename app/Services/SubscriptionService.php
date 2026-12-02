@@ -24,6 +24,9 @@ use Inertia\Inertia;
 
 class SubscriptionService
 {
+    /** مدّة ثبات رصيد الأيام الباقية المعروض عند التحويل إلى بوّابة الدفع. */
+    private const QUOTE_VALID_SECONDS = 24 * 60 * 60;
+
     public static function isSubscriptionActive(string $organizationId)
     {
         $subscription = Subscription::where('organization_id', $organizationId)->first();
@@ -93,7 +96,7 @@ class SubscriptionService
 
             $amountDue = str_replace(',', '', $billingDetails['amountDue']);
             $amountDue = (float)$amountDue;
-            $response = $paymentPlatform->handlePayment($amountDue, $request->plan);
+            $response = $paymentPlatform->handlePayment($amountDue, $request->plan, ['quote' => $billingDetails['quote']]);
 
             return $response;
         }
@@ -227,9 +230,10 @@ class SubscriptionService
      * @param  int|null  $previousPlanId  الباقة التي كانت سارية حين تكتب البوّابة
      *                                    الجديدة قبل الدفع (Stripe بوضع الاشتراك،
      *                                    Pabbly). null = باقة الاشتراك الآن.
+     * @param  array{at: int, credit: float, invoice_id: int}|null  $quote  انظر quotedCredit
      * @return \App\Models\BillingInvoice|null الفاتورة الصادرة إن صدرت.
      */
-    public static function updateSubscriptionPlan($organizationId, $planId, $userId, ?string $couponCode = null, ?int $previousPlanId = null)
+    public static function updateSubscriptionPlan($organizationId, $planId, $userId, ?string $couponCode = null, ?int $previousPlanId = null, ?array $quote = null)
     {
         $plan = SubscriptionPlan::where('id', $planId)->first();
 
@@ -242,7 +246,7 @@ class SubscriptionService
             return null;
         }
 
-        $billingDetails = self::calculateSubscriptionBillingDetails($organizationId, $planId, $couponCode);
+        $billingDetails = self::calculateSubscriptionBillingDetails($organizationId, $planId, $couponCode, quote: $quote);
 
         // الخروج هنا يعني: أُخذ المال ولم تُسلَّم الخدمة. كان يمرّ بلا أثر —
         // لا سطر في السجلّ ولا تنبيه — فلا يُكتشف إلّا بشكوى العميل.
@@ -388,7 +392,8 @@ class SubscriptionService
         });
     }
 
-    public static function calculateSubscriptionBillingDetails($organizationId, $selectedPlanId, ?string $couponCode = null, bool $useSessionCoupon = true)
+    /** @param array{at: int, credit: float, invoice_id: int}|null $quote انظر quotedCredit */
+    public static function calculateSubscriptionBillingDetails($organizationId, $selectedPlanId, ?string $couponCode = null, bool $useSessionCoupon = true, ?array $quote = null)
     {
         $currentSubscription = Subscription::where('organization_id', $organizationId)->first();
         $subscriptionStatus = $currentSubscription->status;
@@ -407,6 +412,7 @@ class SubscriptionService
         $grossAmount = $isTaxInclusive ? $basePrice - ($basePrice * $totalTaxPercentage / (100 + $totalTaxPercentage)) : $basePrice;
 
         $proratedCreditAmount = 0;
+        $lastInvoice = null;
 
         if ($subscriptionStatus != 'trial') {
             // Calculate the unused amount for the current invoiced period as a credit to the user's account.
@@ -415,7 +421,8 @@ class SubscriptionService
             $lastInvoiceTotal = $lastInvoice
                 ? max(0, (float) $lastInvoice->total - (float) $lastInvoice->setup_fee)
                 : 0;
-            $proratedAmount = self::calculateProratedAmount($organizationId, $lastInvoiceTotal);
+            $proratedAmount = self::quotedCredit($quote, $lastInvoice, $lastInvoiceTotal)
+                ?? self::calculateProratedAmount($organizationId, $lastInvoiceTotal);
 
             //Calculate unutilized amount for current invoiced period
             $proratedCreditAmount = $proratedAmount;
@@ -520,7 +527,13 @@ class SubscriptionService
             'coupon' => $coupon,
             'setupFee' => number_format($setupFee, 2),
             'isFirstSubscription' => $isFirstSubscription,
-            'amountDue' => number_format($amountDue, 2)
+            'amountDue' => number_format($amountDue, 2),
+            // يُحفظ مع نيّة الشراء ويعود مع الدفع (quotedCredit).
+            'quote' => [
+                'at' => now()->getTimestamp(),
+                'credit' => (float) $proratedCreditAmount,
+                'invoice_id' => (int) $lastInvoice?->id,
+            ],
         ];
 
         return $response;
@@ -558,6 +571,30 @@ class SubscriptionService
         $response['totalTaxAmount'] = $totalTaxAmount;
 
         return $response;
+    }
+
+    /**
+     * رصيد الأيام الباقية كما حُسب عند التحويل إلى بوّابة الدفع، أو null إن لم يصحّ.
+     *
+     * الرصيد ينقص كل منتصف ليل UTC. من بدأ الدفع 23:55 وأتمّه 00:05 كان رصيده
+     * ينقص يوماً بينهما، فلا يكفي ما دفعه ولا تُفعَّل الباقة.
+     *
+     * - 24 ساعة فقط: لا يُدفع آخر الشهر بسعر أوّله.
+     * - الفاتورة الأخيرة نفسها: التجديد أو الشراء بينهما يبدأ فترة جديدة.
+     */
+    private static function quotedCredit(?array $quote, ?BillingInvoice $lastInvoice, float $lastInvoiceTotal): ?float
+    {
+        if (!$quote || !$lastInvoice || $quote['invoice_id'] !== (int) $lastInvoice->id || $quote['credit'] < 0) {
+            return null;
+        }
+
+        $age = now()->getTimestamp() - $quote['at'];
+
+        if ($age < 0 || $age > self::QUOTE_VALID_SECONDS) {
+            return null;
+        }
+
+        return min($quote['credit'], $lastInvoiceTotal);
     }
 
     private static function calculateProratedAmount($organizationId, $amount)

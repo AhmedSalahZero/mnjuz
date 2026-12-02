@@ -35,8 +35,9 @@ class MyFatoorahService
      * Initialize a hosted MyFatoorah payment and return the redirect URL.
      */
     /**
-     * @param  array{coupon_ref?: string}  $context  مرجع حجز كوبون «إضافة دفعة»:
-     *   يسافر في UserDefinedField فيصل العودة والـ webhook (بلا جلسة) معاً.
+     * @param  array{coupon_ref?: string, quote?: array}  $context  مرجع حجز كوبون
+     *   «إضافة دفعة»، ورصيد الأيام المخصوم من سعر الباقة: يسافران في
+     *   UserDefinedField فيصلان العودة والـ webhook (بلا جلسة) معاً.
      */
     public function handlePayment($amount, $planId = null, array $context = [])
     {
@@ -274,6 +275,7 @@ class MyFatoorahService
             // ما حُصِّل فعلاً وبأي كوبون — لا ما تقوله جلسةٌ قد لا تكون موجودة.
             $reference['coupon_code'] = $userDefined['coupon_code'] ?? null;
             $reference['topup_coupon_ref'] = $userDefined['topup_coupon_ref'] ?? null;
+            $reference['quote'] = $this->normalizeQuote($userDefined['quote'] ?? null);
             $reference['requested_amount'] = $userDefined['requested_amount'] ?? null;
         }
 
@@ -311,6 +313,28 @@ class MyFatoorahService
             // يحسب شراء الباقة بكوبون بالسعر الكامل فيسقط التفعيل.
             'coupon_code' => $reference['coupon_code'] ?? null,
             'topup_coupon_ref' => $reference['topup_coupon_ref'] ?? null,
+            'quote' => $reference['quote'] ?? null,
+        ];
+    }
+
+    /**
+     * قيمة ناقصة أو بشكل غير متوقّع تُهمل ولا ترمي خطأً: الدفعة تُسجَّل في كل حال.
+     *
+     * @return array{at: int, credit: float, invoice_id: int}|null
+     */
+    private function normalizeQuote(mixed $quote): ?array
+    {
+        if (!is_array($quote)
+            || !is_numeric($quote['at'] ?? null)
+            || !is_numeric($quote['credit'] ?? null)
+            || !is_numeric($quote['invoice_id'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'at' => (int) $quote['at'],
+            'credit' => (float) $quote['credit'],
+            'invoice_id' => (int) $quote['invoice_id'],
         ];
     }
 

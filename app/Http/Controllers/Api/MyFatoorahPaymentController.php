@@ -27,10 +27,12 @@ class MyFatoorahPaymentController extends Controller
         $userId = (int) auth()->id();
         $planId = $request->input('plan_id');
         $amount = (float) $request->input('amount');
+        $context = [];
 
         if ($planId) {
             $billingDetails = SubscriptionService::calculateSubscriptionBillingDetails($organizationId, $planId);
             $amount = (float) str_replace(',', '', $billingDetails['amountDue']);
+            $context['quote'] = $billingDetails['quote'];
         }
 
         if ($amount <= 0) {
@@ -44,7 +46,7 @@ class MyFatoorahPaymentController extends Controller
         session()->put('paymentPlatform', 'MyFatoorah');
 
         $paymentPlatform = $this->paymentPlatformResolver->resolveService('MyFatoorah');
-        $response = $paymentPlatform->handlePayment($amount, $planId);
+        $response = $paymentPlatform->handlePayment($amount, $planId, $context);
 
         if (!($response->success ?? false)) {
             return response()->json([
