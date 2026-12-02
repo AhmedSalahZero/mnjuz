@@ -22,15 +22,17 @@
 export const MEDIA_FORMATS = ['IMAGE', 'VIDEO', 'DOCUMENT']
 
 /**
- * الاختيارات التي تعني «العميل اختار هذا الملف».
+ * الاختيارات التي تعني «هذا الملف سيُرسَل».
  *
- * default ليست منها: القالب يأتي من Meta ومعه example.header_handle، وهو
- * رابط كامل لصورة المثال. فعرضه في نموذج الإنشاء يُظهر صورةً قبل أن يختار
- * العميل شيئاً، فيظنّ أن الترويسة جاهزة ثم يُردّ عليه بأن الحقل مطلوب.
+ * template منها: ملف القالب نفسه، والخادم يرسل نسخته.
+ *
+ * default ليست منها: لا شيء مختار، وقد يحمل المعامل رابط مثال القالب
+ * (example.header_handle). عرضه يُظهر الترويسة جاهزة ثم يُردّ على العميل
+ * بأن الحقل مطلوب.
  * أمّا صفحة عرض حملة محفوظة فتمرّر placeholder=false صراحةً، فتعرض ما
  * أُرسل فعلاً أياً كان اختياره.
  */
-export const CHOSEN_SELECTIONS = ['upload', 'history']
+export const CHOSEN_SELECTIONS = ['upload', 'history', 'template']
 
 /** هل النصّ صالح لأن يوضع في src/href؟ */
 const isRenderableSource = (value) => {
@@ -88,7 +90,7 @@ export function shouldShowPlaceholder(header) {
 }
 
 /**
- * رابط المعاينة لما اختاره العميل وحده — لا لمثال القالب.
+ * رابط المعاينة لما سيُرسَل وحده — لا لمثال قالبٍ لم يُختر.
  *
  * @param {object|null|undefined} header
  * @returns {string}

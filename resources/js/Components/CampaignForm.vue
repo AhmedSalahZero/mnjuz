@@ -32,6 +32,8 @@ import {
 	buildHeaderParameters,
 	headerMediaLabel,
 	isHistoryItemSelected,
+	isTemplateMediaSelected,
+	selectTemplateMedia,
 } from '@/Composables/campaignHeaderParameters'
 import { ref, computed, onMounted, watch } from 'vue'
 import { Link, useForm } from "@inertiajs/vue3"
@@ -124,6 +126,9 @@ const props = defineProps({
 })
 const isLoading = ref(false)
 const mediaHistory = ref([])
+// رابط ملف القالب الجاهز للإرسال، أو null. لا يُملأ في صفحة الإعدادات
+// (submitEnabled = false): هناك تُحفظ المعاملات ولا يُرسَل القالب.
+const templateMediaUrl = ref(null)
 
 /**
  * رابط المعاينة المؤقّت لآخر ملف رفعه العميل.
@@ -147,8 +152,8 @@ const releaseObjectUrl = () => {
  * أمامه حين ينجح اختياره — وهذا وحده ما جعل ميزة «الملفات المستخدمة
  * سابقاً» تبدو معطّلة.
  *
- * ونقتصر على ما اختاره العميل: صورة مثال القالب (header_handle) رابط كامل،
- * وعرضها هنا يوهم بأن الترويسة جاهزة قبل أن يُختار شيء.
+ * ونقتصر على ما سيُرسَل: رفعٌ أو ملف سابق أو ملف القالب (template). وحين لا
+ * شيء مختار لا نعرض مثال القالب، فهو يوهم بأن الترويسة جاهزة.
  */
 const headerPreview = computed(() => chosenHeaderPreviewSource(form.header))
 const isHistoryLoading = ref(false)
@@ -354,9 +359,11 @@ const loadTemplate = async () => {
 			// قالبٌ بلا example كان يُنتج قائمة فارغة، فلا يظهر زرّ اختيار
 			// الوسائط ولا يعترض التحقّق — وتخرج الحملة بفيديو القالب القديم.
 			releaseObjectUrl()
+			templateMediaUrl.value = props.submitEnabled ? (response.data.template_media_url ?? null) : null
 			form.header.parameters = buildHeaderParameters(
 				form.header.format,
 				extractComponent(metadata, 'HEADER', 'example'),
+				templateMediaUrl.value,
 			)
 
 
@@ -480,6 +487,17 @@ const selectHistoryItem = (item, index = 0) => {
 	parameter.url = item.path
 }
 
+const chooseTemplateMedia = (index = 0) => {
+	const parameter = form.header.parameters[index]
+
+	if (!parameter) {
+		return
+	}
+
+	releaseObjectUrl()
+	selectTemplateMedia(parameter, templateMediaUrl.value)
+}
+
 const isSelectedHistoryItem = (index, item) => isHistoryItemSelected(form.header.parameters[index], item)
 
 const deleteHistoryItem = async (item) => {
@@ -490,12 +508,10 @@ const deleteHistoryItem = async (item) => {
 	try {
 		await axios.delete(`/campaigns/media-history/${item.uuid}`)
 
-		// الملف المحذوف قد يكون هو المختار — نُخلي الاختيار عنه وحده.
+		// الملف المحذوف قد يكون هو المختار — نعود عنه إلى ملف القالب إن وُجد.
 		form.header.parameters.forEach((parameter) => {
 			if (isHistoryItemSelected(parameter, item)) {
-				parameter.selection = 'default'
-				parameter.value = null
-				parameter.url = null
+				selectTemplateMedia(parameter, templateMediaUrl.value)
 			}
 		})
 		await loadMediaHistory()
@@ -512,6 +528,10 @@ const deleteHistoryItem = async (item) => {
 
 const selectedMediaLabel = (index) => {
 	const parameter = form.header.parameters[index]
+
+	if (isTemplateMediaSelected(parameter)) {
+		return trans('Template file')
+	}
 
 	// القيمة صارت uuid، وعرضه على العميل بلا معنى — نعود لاسم الملف.
 	return headerMediaLabel(parameter, mediaHistory.value)
@@ -626,8 +646,8 @@ const submitForm = () => {
 	form.post(props.isCampaignFlow ? '/campaigns' : '/chat/' + props.contact + '/send/template', {
 		onFinish: () => {
 			isLoading.value = false
-			// أخطاء البطاقات تظهر في النموذج نفسه؛ إغلاقه كان سيُخفيها.
-			if (!props.isCampaignFlow && !(isCarousel.value && Object.keys(form.errors).length > 0)) {
+			// الأخطاء (البطاقات، ملف القالب) تظهر في النموذج نفسه؛ إغلاقه كان سيُخفيها.
+			if (!props.isCampaignFlow && Object.keys(form.errors).length === 0) {
 				emit('viewTemplate', false)
 			}
 		},
@@ -933,13 +953,39 @@ watch(
 										:accept="getFileAcceptAttribute(form.header.parameters[index].type)"
 										ref="fileInput" :id="'file-upload-' + index"
 										@change="(event) => handleFileUpload(event, index)" />
-									<div v-if="form.header.parameters[index].value" class="w-[20em] truncate">
+									<div v-if="form.header.parameters[index].value || isTemplateMediaSelected(form.header.parameters[index])"
+										class="w-[20em] truncate" data-test="header-media-label">
 										{{ selectedMediaLabel(index) }}
 									</div>
-									<span v-else>{{ $t('No file chosen') }}</span>
+									<span v-else data-test="header-media-label">{{ $t('No file chosen') }}</span>
+								</div>
+								<!-- ملف القالب: مختار من البداية، ويعود إليه من رفع غيره ثم عدل. -->
+								<div v-if="templateMediaUrl" data-test="template-media"
+									class="mt-3 flex items-center rounded-md border bg-white p-1.5"
+									:class="isTemplateMediaSelected(form.header.parameters[index]) ? 'border-primary ring-1 ring-primary bg-primary/5' : 'border-slate-200'">
+									<button type="button" class="flex flex-1 items-center gap-2 text-start min-w-0"
+										@click="chooseTemplateMedia(index)">
+										<img v-if="form.header.parameters[index].type === 'IMAGE'" :src="templateMediaUrl" alt=""
+											class="h-10 w-10 shrink-0 rounded object-cover border border-slate-200 bg-slate-50" />
+										<span v-else
+											class="flex h-10 w-10 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50 text-[10px] text-slate-500">
+											{{ form.header.parameters[index].type === 'VIDEO' ? 'MP4' : 'DOC' }}
+										</span>
+										<span class="min-w-0 flex-1">
+											<span class="block text-xs truncate">{{ $t('Template file') }}</span>
+											<span v-if="isTemplateMediaSelected(form.header.parameters[index])"
+												class="block text-[11px] font-medium text-primary">
+												✓ {{ $t('Selected') }}
+											</span>
+											<span v-else class="block text-[11px] text-slate-400">
+												{{ $t('Click to use this file') }}
+											</span>
+										</span>
+									</button>
 								</div>
 								<div
-									v-if="isCampaignFlow && ['IMAGE', 'DOCUMENT', 'VIDEO'].includes(form.header.parameters[index].type)"
+									v-if="isCampaignFlow && ['IMAGE', 'DOCUMENT', 'VIDEO'].includes(form.header.parameters[index].type)
+										&& (isHistoryLoading || mediaHistory.length > 0 || !templateMediaUrl)"
 									class="mt-3 border-t border-slate-200 pt-3"
 								>
 									<p class="text-xs font-medium text-gray-700 mb-2">

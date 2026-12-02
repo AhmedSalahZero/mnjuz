@@ -120,7 +120,8 @@ class TemplateService
         }
 
         if ($request->expectsJson()) {
-            return response()->json($template);
+            // ملف الترويسة الجاهز للإرسال (TemplateHeaderMedia)، أو null.
+            return response()->json($template->setAttribute('template_media_url', TemplateHeaderMedia::sourceUrl($template)));
         }
 
         $data['languages'] = config('languages');

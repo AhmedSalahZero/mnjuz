@@ -2631,5 +2631,7 @@
     "Prevent two replies at the same time": "Prevent two replies at the same time",
     "When an employee starts typing a reply, the message box closes for the other employees in that conversation and they see who is replying. It opens again when the reply is sent, when the text is cleared, when they leave the conversation, or within {seconds} seconds after they stop typing.": "When an employee starts typing a reply, the message box closes for the other employees in that conversation and they see who is replying. It opens again when the reply is sent, when the text is cleared, when they leave the conversation, or within {seconds} seconds after they stop typing.",
     "You are not allowed to access this conversation.": "You are not allowed to access this conversation.",
-    "Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.": "Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too."
+    "Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.": "Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.",
+    "The template file could not be used. Upload a file or choose a previously used one.": "The template file could not be used. Upload a file or choose a previously used one.",
+    "Template file": "Template file"
 }

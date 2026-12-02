@@ -15,6 +15,7 @@ use App\Models\Organization;
 use App\Models\Setting;
 use App\Models\Template;
 use App\Services\CampaignMediaHistoryService;
+use App\Services\TemplateHeaderMedia;
 use App\Services\WhatsappService;
 use App\Traits\TemplateTrait;
 use Carbon\Carbon;
@@ -71,8 +72,11 @@ class CampaignService
             app(CarouselSendMetadata::class)->assertMatches($carouselInput, $carouselDefinition, $template);
         }
 
+        // قبل المعاملة: النسخ تنزيلٌ من Meta لا تنتظره القاعدة.
+        $templateMedia = $this->templateMediaFor($request, $template, (int) $organizationId);
+
         try {
-            return DB::transaction(function () use ($request, $organizationId, $template, $audience, $timezone, $carouselDefinition, $carouselInput) {
+            return DB::transaction(function () use ($request, $organizationId, $template, $audience, $timezone, $carouselDefinition, $carouselInput, $templateMedia) {
                 $historyService = app(CampaignMediaHistoryService::class);
                 //Request metadata
                 $mediaId = null;
@@ -163,6 +167,11 @@ class CampaignService
 
                                 $mediaUrl = $historyItem->path;
                                 $mediaId = $historyItem->chat_media_id;
+                            } elseif ($parameter['selection'] === TemplateHeaderMedia::SELECTION) {
+                                // النوع والرابط من القالب لا من الطلب.
+                                $parameter['type'] = $header['format'];
+                                $mediaUrl = $templateMedia['url'];
+                                $mediaId = $templateMedia['chat_media_id'];
                             } else {
                                 $mediaUrl = $parameter['value'];
                             }
@@ -235,6 +244,24 @@ class CampaignService
 
             throw $e;
         }
+    }
+
+    /**
+     * نسختنا من ملف القالب حين تختاره الحملة، أو null حين لا تختاره.
+     *
+     * @return array{url: string, chat_media_id: int}|null
+     */
+    private function templateMediaFor(object $request, Template $template, int $organizationId): ?array
+    {
+        $header = $request->header;
+        $format = $header['format'] ?? null;
+
+        if (!in_array($format, TemplateHeaderMedia::FORMATS, true)
+            || !in_array(TemplateHeaderMedia::SELECTION, array_column((array) ($header['parameters'] ?? []), 'selection'), true)) {
+            return null;
+        }
+
+        return app(TemplateHeaderMedia::class)->copyFor($template, $format, $organizationId, auth()->id());
     }
 
     /**

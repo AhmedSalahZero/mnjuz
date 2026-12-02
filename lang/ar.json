@@ -2886,5 +2886,7 @@
     "Prevent two replies at the same time": "منع ردّين في الوقت نفسه",
     "When an employee starts typing a reply, the message box closes for the other employees in that conversation and they see who is replying. It opens again when the reply is sent, when the text is cleared, when they leave the conversation, or within {seconds} seconds after they stop typing.": "عندما يبدأ موظف كتابة رد، يُقفل صندوق الكتابة لدى باقي الموظفين في هذه المحادثة، ويظهر لهم اسم من يكتب. ويُفتح من جديد عند إرسال الرد، أو مسح النص، أو مغادرة المحادثة، أو خلال {seconds} ثانية من توقفه عن الكتابة.",
     "You are not allowed to access this conversation.": "لا يُسمح لك بالوصول إلى هذه المحادثة.",
-    "Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.": "تُحتسب المحادثات المسندة إلى الموظف فقط. ومع تفعيل «أول من يرد يستلم المحادثة» يُسند أول رد المحادثةَ إلى صاحبه، فتُحتسب هي أيضاً."
+    "Only conversations assigned to the employee count. With «First reply takes the conversation» on, the first reply assigns the conversation, so it counts too.": "تُحتسب المحادثات المسندة إلى الموظف فقط. ومع تفعيل «أول من يرد يستلم المحادثة» يُسند أول رد المحادثةَ إلى صاحبه، فتُحتسب هي أيضاً.",
+    "The template file could not be used. Upload a file or choose a previously used one.": "تعذّر استخدام ملف القالب. ارفع ملفاً أو اختر ملفاً مستخدماً سابقاً.",
+    "Template file": "ملف القالب"
 }

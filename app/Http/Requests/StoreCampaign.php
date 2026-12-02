@@ -9,6 +9,7 @@ use App\Support\CampaignContactSelection;
 use App\Rules\CampaignLimit;
 use App\Services\Carousel\CarouselSendRules;
 use App\Services\CampaignAudienceService;
+use App\Services\TemplateHeaderMedia;
 
 class StoreCampaign extends FormRequest
 {
@@ -112,12 +113,9 @@ class StoreCampaign extends FormRequest
                 $rules['header.parameters.0.value'] = 'required|string|max:2048';
             } elseif ($selection === 'default') {
                 $rules['header.parameters.0.value'] = 'required|url|max:2048';
-            } elseif ($format === 'IMAGE') {
-                $rules['header.parameters.0.value'] = 'required|image|mimes:png,jpg,jpeg|max:5120';
-            } elseif ($format === 'VIDEO') {
-                $rules['header.parameters.0.value'] = 'required|file|mimes:mp4|max:16384';
-            } elseif ($format === 'DOCUMENT') {
-                $rules['header.parameters.0.value'] = 'required|file|mimes:pdf,txt,ppt,doc,xls,docx,pptx,xlsx|max:102400';
+            } elseif ($selection !== TemplateHeaderMedia::SELECTION) {
+                // ملف القالب بلا قيمة في الطلب: الخدمة تنسخه من القالب نفسه.
+                $rules['header.parameters.0.value'] = TemplateHeaderMedia::fileRules($format);
             }
         }
 
