@@ -37,6 +37,7 @@ use App\Services\Messaging\ChannelManager;
 use App\Services\Messaging\OutboundMedia;
 use App\Services\Messaging\OutboundMessageRecorder;
 use App\Services\SubscriptionService;
+use App\Services\TemplateHeaderMedia;
 use App\Services\WhatsappService;
 use App\Support\OrganizationRole;
 use App\Traits\TemplateTrait;
@@ -1475,7 +1476,10 @@ class ChatService
     {
 		$this->initializeWhatsappService();
 
-        $template = Template::where('uuid', $request->template)->first();
+        $template = Template::where('uuid', $request->template)
+            ->where('organization_id', $this->organizationId)
+            ->first();
+
         $contact = $this->findContactByUuidInOrganization((string) $uuid);
         if (!$contact) {
             return (object) [
@@ -1497,6 +1501,11 @@ class ChatService
                     'channel' => Channel::label($contact->channel ?? Channel::DEFAULT),
                 ]),
             ];
+        }
+
+        // قالب منشأة أخرى أو غير موجود: لا يُرسل شيء.
+        if (!$template) {
+            return (object) ['success' => false, 'message' => __('Template not found!')];
         }
 
         // القالب ردٌّ أيضاً: محادثة زميل تُرفض قبل رفع أي ملف، والتي بلا أحد تُستلم.
@@ -1545,12 +1554,14 @@ class ChatService
                             $mediaUrl = $mediaFilePath;
                         }
 
-                        if (!empty($mediaUrl)) {
-                            $contentType = $this->getContentTypeFromUrl($mediaUrl);
-                            $mediaSize = $this->getMediaSizeInBytesFromUrl($mediaUrl);
-                        } else {
-                            $contentType = null;
-                            $mediaSize = null;
+                        // النوع والحجم من الملف المرفوع نفسه كالحملة: جلب الرابط
+                        // يفشل حيث لا يصل الخادم إلى عنوانه، و chat_media.size لا يقبل null.
+                        $contentType = $fileContent->getMimeType() ?: null;
+                        $mediaSize = $fileContent->getSize() ?: null;
+
+                        if (!empty($mediaUrl) && ($contentType === null || $mediaSize === null)) {
+                            $contentType ??= $this->getContentTypeFromUrl($mediaUrl);
+                            $mediaSize ??= $this->getMediaSizeInBytesFromUrl($mediaUrl);
                         }
 
                         //save media
@@ -1564,6 +1575,12 @@ class ChatService
                         $chatMedia->save();
 
                         $mediaId = $chatMedia->id;
+                    } elseif ($parameter['selection'] === TemplateHeaderMedia::SELECTION) {
+                        // النوع والرابط من القالب لا من الطلب.
+                        $media = app(TemplateHeaderMedia::class)->copyFor($template, $header['format'], (int) $this->organizationId, auth()->id());
+                        $parameter['type'] = $header['format'];
+                        $mediaUrl = $media['url'];
+                        $mediaId = $media['chat_media_id'];
                     } else {
                         $mediaUrl = $parameter['value'];
                     }

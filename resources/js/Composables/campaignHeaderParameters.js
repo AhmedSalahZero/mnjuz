@@ -12,6 +12,9 @@
  * الأوّل وتُرسل البقيّة فارغة.
  *
  * فترويسة الوسائط لها معامل واحد دائماً: وُجد المثال أو لم يوجد.
+ *
+ * وملف القالب نفسه اختيار جاهز: حين يقول الخادم إن له رابطاً صالحاً
+ * (template_media_url) يبدأ النموذج به، والتاجر يستبدله إن أراد.
  */
 
 export const MEDIA_HEADER_FORMATS = ['IMAGE', 'VIDEO', 'DOCUMENT']
@@ -19,9 +22,10 @@ export const MEDIA_HEADER_FORMATS = ['IMAGE', 'VIDEO', 'DOCUMENT']
 /**
  * @param {string|null} format صيغة الترويسة كما في القالب
  * @param {object|null} headerExamples محتوى example من مكوّن HEADER
+ * @param {string|null} templateMediaUrl رابط ملف القالب الجاهز للإرسال، من الخادم
  * @returns {Array<object>}
  */
-export function buildHeaderParameters(format, headerExamples) {
+export function buildHeaderParameters(format, headerExamples, templateMediaUrl = null) {
     if (format === 'TEXT') {
         const texts = headerExamples?.header_text
 
@@ -34,6 +38,10 @@ export function buildHeaderParameters(format, headerExamples) {
         return []
     }
 
+    if (templateMediaUrl) {
+        return [{ type: format, selection: 'template', value: null, url: templateMediaUrl }]
+    }
+
     const handles = Array.isArray(headerExamples?.header_handle)
         ? headerExamples.header_handle
         : []
@@ -44,6 +52,23 @@ export function buildHeaderParameters(format, headerExamples) {
         value: null,
         url: handles[0] ?? null,
     }]
+}
+
+/** هل ملف القالب هو المختار؟ */
+export function isTemplateMediaSelected(parameter) {
+    return parameter?.selection === 'template'
+}
+
+/**
+ * العودة إلى ملف القالب — أو إلى «لا شيء مختار» حين لا ملف له.
+ *
+ * @param {object} parameter يُعدَّل في مكانه
+ * @param {string|null} templateMediaUrl
+ */
+export function selectTemplateMedia(parameter, templateMediaUrl) {
+    parameter.selection = templateMediaUrl ? 'template' : 'default'
+    parameter.value = null
+    parameter.url = templateMediaUrl ?? null
 }
 
 /**

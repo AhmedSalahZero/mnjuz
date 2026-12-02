@@ -16,6 +16,15 @@ Accept-Language: ar        // أو en — لغة الرسائل والأخطاء
 
 وللتجربة على localhost: **Postman collection** جاهزة. التفاصيل في [قسم الاختبار](#الاختبار).
 
+> **جديد (2026-12-01): ملف القالب جاهز في ترويسة الوسائط، بلا رفع.**
+>
+> إضافة؛ النسخة المنشورة تعمل كما هي:
+> - معامل ترويسة الوسائط في [`GET /campaigns/templates/{uuid}`](#get-campaignstemplatesuuid) صار فيه `template_media`: `{ "available": true, "url": "https://…" }`.
+> - حين `available = true` اجعل ملف القالب هو المختار من البداية (كالويب)، واعرض `url` معاينةً، واترك للمستخدم الرفع أو ملفاً سابقاً.
+> - لإرساله: `selection: "template"` بلا `value`. الخادم ينسخ الملف من القالب ويرسل نسخته.
+> - حين `available = false` لا ملف للقالب: الرفع أو ملف سابق كما كان.
+> - `selection` في الردّ ما زال `upload`، و`example_url` كما هو.
+>
 > **جديد (2026-11-22): حقول جهة الاتصال المخصّصة في قائمة «ديناميكي».**
 >
 > إضافة؛ النسخة المنشورة تعمل كما هي:
@@ -159,7 +168,7 @@ DELETE /api/v1/campaigns/{uuid}                حذف
 |---|---|---|
 | `header` نصّية، `body` | `selection` | `static` يعني أن `value` نصّ يكتبه المستخدم. `dynamic` يعني أن `value` هي `id` أحد عناصر `dynamic_fields` (مثل `first name`) وتُملأ من بيانات كل جهة اتصال |
 | `buttons[].parameters` | `type` | `static` أو `dynamic`، بالمعنى نفسه |
-| ترويسة وسائط | `selection` | `upload` (ملف في الطلب نفسه)، أو `history` (قيمة `value` = uuid من media-history)، أو `default` (قيمة `value` = رابط مباشر) |
+| ترويسة وسائط | `selection` | `template` (ملف القالب نفسه بلا `value`، حين `template_media.available`)، أو `upload` (ملف في الطلب نفسه)، أو `history` (قيمة `value` = uuid من media-history)، أو `default` (قيمة `value` = رابط مباشر) |
 
 **قواعد الأزرار:**
 - أرسل **كل** أزرار القالب بترتيبها، حتى ما ليس له معاملات: Meta تعرف الزر برقم موضعه.
@@ -172,6 +181,19 @@ DELETE /api/v1/campaigns/{uuid}                حذف
 **ترويسة الوسائط:**
 - لها معامل واحد دائماً.
 - الحقل `example_url` رابط مؤقّت للمعاينة فقط، ولا يُرسل كـ `value` في حملة حقيقية.
+- الحقل `template_media` (جديد) يقول هل ملف القالب جاهز للإرسال، و`url` رابط مؤقّت للمعاينة فقط:
+
+```jsonc
+{ "type": "IMAGE", "selection": "upload", "value": null, "example_url": "https://…",
+  "template_media": { "available": true, "url": "https://…" } }
+```
+
+```json
+"header": { "format": "IMAGE", "parameters": [ { "type": "IMAGE", "selection": "template" } ] }
+```
+
+  - حين يتعذّر استعمال الملف يعود 400، والسبب في `errors["header.parameters.0.value"]`: اعرضه واطلب الرفع.
+  - ملف القالب لا يُضاف إلى media-history، ويظهر في `header` تفاصيل الحملة بـ `selection: "template"` و`value` رابط نسختنا.
 
 ### `POST /campaigns`
 

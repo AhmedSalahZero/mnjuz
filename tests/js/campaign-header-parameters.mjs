@@ -10,6 +10,8 @@ import {
     buildHeaderParameters,
     headerMediaLabel,
     isHistoryItemSelected,
+    isTemplateMediaSelected,
+    selectTemplateMedia,
 } from '../../resources/js/Composables/campaignHeaderParameters.js'
 
 import { readFileSync } from 'node:fs'
@@ -53,6 +55,32 @@ is(withExample[0]?.value, null, 'المثال ليس اختياراً')
 const twoHandles = buildHeaderParameters('VIDEO', { header_handle: ['a', 'b', 'c'] })
 is(twoHandles.length, 1, 'أمثلة كثيرة تبقى معاملاً واحداً')
 is(twoHandles[0]?.url, 'a', 'الأوّل هو المعروض')
+
+// ------------------------------------- ملف القالب جاهز (template_media_url من الخادم)
+
+const readyUrl = 'https://scontent.whatsapp.net/v/sale.jpg?oe=a'
+const ready = buildHeaderParameters('IMAGE', { header_handle: [readyUrl] }, readyUrl)
+is(ready.length, 1, 'معامل واحد مع ملف القالب')
+is(ready[0]?.selection, 'template', 'ملف القالب مختار من البداية')
+is(ready[0]?.value, null, 'بلا قيمة: الخادم ينسخه من القالب')
+is(ready[0]?.url, readyUrl, 'والمعاينة من رابطه')
+is(isTemplateMediaSelected(ready[0]), true, 'يُعلَّم مختاراً')
+is(buildHeaderParameters('TEXT', { header_text: ['x'] }, readyUrl)[0]?.selection, 'static', 'الترويسة النصّية لا ملف لها')
+is(buildHeaderParameters('IMAGE', { header_handle: [readyUrl] })[0]?.selection, 'default', 'بلا ملف جاهز من الخادم: كما كان')
+
+const uploaded = { type: 'IMAGE', selection: 'upload', value: { name: 'a.jpg' }, url: 'blob:x' }
+is(isTemplateMediaSelected(uploaded), false, 'المرفوع ليس ملف القالب')
+is(isTemplateMediaSelected(null), false, 'بلا معامل')
+selectTemplateMedia(uploaded, readyUrl)
+is(uploaded.selection, 'template', 'الرجوع إلى ملف القالب')
+is(uploaded.value, null, 'ويُترك الملف المرفوع')
+is(uploaded.url, readyUrl, 'وتعود معاينته')
+is(uploaded.type, 'IMAGE', 'والنوع باقٍ')
+
+const cleared = { type: 'IMAGE', selection: 'history', value: 'uuid-1', url: 'https://s3/a.jpg' }
+selectTemplateMedia(cleared, null)
+is(cleared.selection, 'default', 'قالب بلا ملف: لا شيء مختار')
+is(cleared.url, null, 'ولا معاينة')
 
 // ------------------------------------- الترويسة النصّية لم تتغيّر
 

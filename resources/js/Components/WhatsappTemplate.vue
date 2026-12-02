@@ -39,7 +39,7 @@
         }
 
         // Extract the file extension from the URL
-        const extension = fileUrl.split('.').pop().toUpperCase();
+        const extension = fileUrl.split(/[?#]/)[0].split('.').pop().toUpperCase();
 
         // Define a set of known extensions
         const knownExtensions = ['TXT', 'PDF', 'PPT', 'DOC', 'XLS', 'DOCX', 'PPTX', 'XLSX'];

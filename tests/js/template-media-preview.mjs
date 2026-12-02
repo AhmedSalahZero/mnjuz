@@ -93,6 +93,11 @@ is(chosenHeaderPreviewSource({
     parameters: [{ selection: 'upload', value: { name: 'a.png' }, url: 'data:image/png;base64,AA' }],
 }), 'data:image/png;base64,AA', 'الرفع الجديد يُعرض')
 
+is(chosenHeaderPreviewSource({
+    format: 'IMAGE',
+    parameters: [{ ...templateExample, selection: 'template' }],
+}), templateExample.url, 'ملف القالب حين يكون هو المختار يُعرض')
+
 is(chosenHeaderPreviewSource({ format: 'IMAGE', parameters: [] }), '', 'بلا معاملات')
 is(chosenHeaderPreviewSource({ format: 'TEXT', parameters: [{ selection: 'upload', url: 'https://x.test/a.png' }] }), '',
    'ترويسة نصّية لا معاينة لها')

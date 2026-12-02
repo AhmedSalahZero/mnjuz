@@ -1518,7 +1518,7 @@
                 "{{template_uuid}}"
               ]
             },
-            "description": "**Who**: everyone\n\nنفس اللي بيبنيه فورم الويب. التطبيق يملا `value` في كل معامل ويبعت `header` و`body` و`footer` و`buttons` زي ما هي في create.\n\n- `selection` في body/header: `static` (نص) أو `dynamic` (`id` من `dynamic_fields` زي `first name`، أو حقل جهة اتصال أضافته المنشأة زي `field:عدد الطلبات`).\n- ترويسة الوسائط: `selection` = `upload` (ملف) أو `history` (uuid من media-history) أو `default` (رابط).\n- `buttons[].location_request = true`: the template's **Share location** button. Don't ask for a payload — show \"Sent automatically\"; the server sets it at send time and sends the location request when the customer taps."
+            "description": "**Who**: everyone\n\nنفس اللي بيبنيه فورم الويب. التطبيق يملا `value` في كل معامل ويبعت `header` و`body` و`footer` و`buttons` زي ما هي في create.\n\n- `selection` في body/header: `static` (نص) أو `dynamic` (`id` من `dynamic_fields` زي `first name`، أو حقل جهة اتصال أضافته المنشأة زي `field:عدد الطلبات`).\n- ترويسة الوسائط: `selection` = `template` (ملف القالب نفسه بلا `value`، لما `template_media.available` = true) أو `upload` (ملف) أو `history` (uuid من media-history) أو `default` (رابط).\n- `template_media` (جديد): `{available, url}` — ملف القالب جاهز ورابطه للمعاينة. خلّيه المختار من البداية، والمستخدم يغيّره لو حب.\n- `buttons[].location_request = true`: the template's **Share location** button. Don't ask for a payload — show \"Sent automatically\"; the server sets it at send time and sends the location request when the customer taps."
           },
           "response": [],
           "event": [

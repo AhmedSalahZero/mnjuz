@@ -111,7 +111,7 @@ class CampaignMediaPreviewTest extends TestCase
 
         $composable = file_get_contents(base_path('resources/js/Composables/templateMediaPreview.js'));
 
-        $this->assertStringContainsString("CHOSEN_SELECTIONS = ['upload', 'history']", $composable);
+        $this->assertStringContainsString("CHOSEN_SELECTIONS = ['upload', 'history', 'template']", $composable);
         $this->assertStringNotContainsString(
             "CHOSEN_SELECTIONS = ['upload', 'history', 'default']",
             $composable,

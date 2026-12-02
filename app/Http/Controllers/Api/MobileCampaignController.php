@@ -22,6 +22,7 @@ use App\Services\Messaging\CampaignChannels;
 use App\Services\Messaging\Channel;
 use App\Services\SubscriptionService;
 use App\Services\TemplateDynamicFields;
+use App\Services\TemplateHeaderMedia;
 use App\Support\OrganizationTimezone;
 use App\Support\WhatsappErrorExplainer;
 use Carbon\Carbon;
@@ -203,7 +204,7 @@ class MobileCampaignController extends Controller
                 'header' => [
                     'format' => $format,
                     'text' => $header['text'] ?? null,
-                    'parameters' => $this->headerParameters($format, $header['example'] ?? null),
+                    'parameters' => $this->headerParameters($format, $header['example'] ?? null, TemplateHeaderMedia::sourceUrl($template)),
                 ],
                 'body' => [
                     'text' => $body['text'] ?? null,
@@ -705,7 +706,7 @@ class MobileCampaignController extends Controller
      * كـ buildHeaderParameters في الويب: ترويسة الوسائط لها معامل واحد
      * دائماً — وُجد مثالها أو لم يوجد.
      */
-    private function headerParameters(?string $format, ?array $example): array
+    private function headerParameters(?string $format, ?array $example, ?string $templateMediaUrl): array
     {
         if ($format === 'TEXT') {
             return array_map(
@@ -724,6 +725,9 @@ class MobileCampaignController extends Controller
             'value' => null,
             // مثال القالب في Meta — رابط مؤقّت للمعاينة فقط.
             'example_url' => $example['header_handle'][0] ?? null,
+            // إضافة: ملف القالب نفسه جاهز للإرسال بـ selection = template،
+            // بلا رفع. والرابط للمعاينة.
+            'template_media' => ['available' => $templateMediaUrl !== null, 'url' => $templateMediaUrl],
         ]];
     }
 
