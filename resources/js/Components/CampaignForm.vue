@@ -570,6 +570,10 @@ const handleFileUpload = (event, index = 0) => {
 	parameter.selection = 'upload'
 	parameter.value = file
 	parameter.url = objectUrl
+
+	// المتصفح لا يطلق change إذا اختير الملف نفسه الموجود في الحقل.
+	// نفرّغ الحقل حتى يعمل اختيار الملف نفسه مرة ثانية بعد ملف آخر.
+	event.target.value = ''
 }
 
 const getFileAcceptAttribute = (fileType) => {

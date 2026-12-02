@@ -255,6 +255,16 @@ try {
     await c.clickHistory()
     await settle()
     ok((await c.parameter()).selection === 'history' && !(await c.row()).includes('Selected'), 'campaign: a previous file replaces it')
+
+    // ── نفس الملف المرفوع مرة ثانية بعد ملف آخر يرجع له ──
+    await c.upload()
+    await c.clickHistory()
+    await settle()
+    await c.upload()
+    ok((await c.parameter()).selection === 'upload' && (await c.label()) === 'image-placeholder.png',
+        `campaign: picking the same uploaded file again after another file selects it, got ${JSON.stringify(await c.parameter())}`)
+    await c.clickHistory()
+    await settle()
     await c.deleteHistory()
     await c.answer()
     ok((await c.parameter()).selection === 'template' && (await c.previews()).includes(FILE), `campaign: deleting the chosen previous file goes back to the template file, got ${JSON.stringify(await c.parameter())}`)

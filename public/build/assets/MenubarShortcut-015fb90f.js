@@ -1,0 +1,1 @@
+import{c as s}from"./utils-7e6f2632.js";import{I as e,c as t,G as o,n as r,u as n,o as c}from"./app-3e74e5da.js";const i=e({__name:"MenubarShortcut",setup(l){return(a,m)=>(c(),t("span",{class:r(n(s)("text-xxs ml-auto tracking-widest opacity-50",a.$attrs.class??""))},[o(a.$slots,"default")],2))}});export{i as default};

@@ -1,0 +1,1 @@
+import{c as s}from"./index-5c60076e.js";import{I as r,f as t,g as n,ab as l,ac as p,u as c,o as f,G as i}from"./app-3e74e5da.js";const _=r({__name:"DialogClose",props:{asChild:{type:Boolean},as:{}},setup(a){const e=a;return(o,u)=>(f(),t(c(s),l(p(e)),{default:n(()=>[i(o.$slots,"default")]),_:3},16))}});export{_ as default};
