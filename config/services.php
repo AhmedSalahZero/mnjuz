@@ -95,6 +95,11 @@ return [
         'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
     ],
 
+    // عنوان ثابت من عندنا، فالتاجر لا يُدخل رابطاً يستدعيه الخادم.
+    'lumora' => [
+        'base_url' => env('LUMORA_BASE_URL', 'https://api.mylumora.net/api/v1'),
+    ],
+
     'tiktok' => [
         'app_id' => env('TIKTOK_APP_ID'),
         'app_secret' => env('TIKTOK_APP_SECRET'),

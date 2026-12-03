@@ -1,1 +1,0 @@
-import{ak as s}from"./index-5c60076e.js";import{I as r,f as t,g as n,ab as p,ac as l,u as c,o as i,G as f}from"./app-3e74e5da.js";const _=r({__name:"TooltipTrigger",props:{asChild:{type:Boolean},as:{}},setup(a){const e=a;return(o,u)=>(i(),t(c(s),p(l(e)),{default:n(()=>[f(o.$slots,"default")]),_:3},16))}});export{_ as default};

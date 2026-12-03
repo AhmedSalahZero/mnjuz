@@ -207,6 +207,22 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::post('/chats/open-by-phone', [App\Http\Controllers\User\ChatController::class, 'openByPhone']);
                 Route::post('/chats/{uuid}/read', [App\Http\Controllers\User\ChatController::class, 'markAsRead']);
                 // «منع ردّين في الوقت نفسه»: الصفحة تحجز المحادثة ما دام الموظف يكتب.
+                // ملف العميل من لامورا والحجز له.
+                Route::middleware('throttle:40,1,lumora-file')->group(function () {
+                    Route::get('/chats/{uuid}/lumora', [App\Http\Controllers\User\LumoraFileController::class, 'show']);
+                    Route::get('/chats/{uuid}/lumora/bookings', [App\Http\Controllers\User\LumoraFileController::class, 'bookings']);
+                    Route::get('/chats/{uuid}/lumora/health', [App\Http\Controllers\User\LumoraFileController::class, 'health']);
+                });
+                Route::middleware('throttle:60,1,lumora-availability')->group(function () {
+                    Route::get('/chats/{uuid}/lumora/booking-options', [App\Http\Controllers\User\LumoraBookingController::class, 'options']);
+                    Route::get('/chats/{uuid}/lumora/days', [App\Http\Controllers\User\LumoraBookingController::class, 'days']);
+                    Route::get('/chats/{uuid}/lumora/times', [App\Http\Controllers\User\LumoraBookingController::class, 'times']);
+                });
+                Route::middleware('throttle:15,1,lumora-book')->group(function () {
+                    Route::post('/chats/{uuid}/lumora/bookings', [App\Http\Controllers\User\LumoraBookingController::class, 'store']);
+                    Route::post('/chats/{uuid}/lumora/bookings/{attempt}/retry', [App\Http\Controllers\User\LumoraBookingController::class, 'retry']);
+                    Route::post('/chats/{uuid}/lumora/bookings/{attempt}/close', [App\Http\Controllers\User\LumoraBookingController::class, 'close']);
+                });
                 Route::post('/chats/{uuid}/reply-lock', [App\Http\Controllers\User\ReplyLockController::class, 'store'])->middleware('throttle:120,1,reply-lock');
                 Route::delete('/chats/{uuid}/reply-lock', [App\Http\Controllers\User\ReplyLockController::class, 'destroy'])->middleware('throttle:120,1,reply-lock');
 
@@ -329,6 +345,11 @@ Route::middleware(['auth:user'])->group(function () {
                     Route::get('/settings/usage', [App\Http\Controllers\User\SettingController::class, 'usage']);
                     Route::get('/settings/whatsapp', [App\Http\Controllers\User\SettingController::class, 'viewWhatsappSettings']);
                     Route::get('/settings/plugins', [App\Http\Controllers\User\PluginController::class, 'index']);
+                    // لامورا: ربط الحساب واختيار الفروع.
+                    Route::get('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'show']);
+                    Route::post('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'save'])->middleware('throttle:10,1,lumora-connect');
+                    Route::put('/settings/plugins/lumora/branches', [App\Http\Controllers\User\LumoraSettingsController::class, 'branches'])->middleware('throttle:10,1,lumora-connect');
+                    Route::delete('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'destroy']);
                     // قنوات التواصل الأخرى. صفحة مستقلّة عن /settings/whatsapp
                     // عمداً: تلك لها EmbeddedSignup ومسارات Meta الخاصّة بها،
                     // ودمجهما يخلط مسارين مختلفين تماماً في متحكّم واحد.
@@ -468,6 +489,7 @@ Route::prefix('admin')->middleware(['web', 'auth:admin', 'admin.developer'])->gr
     Route::post('/addons/setup/google-analytics', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::post('/addons/setup/google-maps', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::post('/addons/setup/google-authenticator', [App\Http\Controllers\Admin\AddonController::class, 'store']);
+    Route::post('/addons/setup/lumora', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::post('/addons/setup/mobile-app', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::resource('payment-gateways', App\Http\Controllers\Admin\PaymentGatewayController::class)->only(['index', 'show', 'update']);
     Route::get('/languages/{language}/export', [App\Http\Controllers\Admin\LanguageController::class, 'export']);

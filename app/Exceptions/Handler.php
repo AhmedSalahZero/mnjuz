@@ -20,6 +20,7 @@ class Handler extends ExceptionHandler
      * @var array<int, string>
      */
     protected $dontFlash = [
+        'client_secret',
         'current_password',
         'password',
         'password_confirmation',
