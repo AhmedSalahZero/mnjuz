@@ -59,7 +59,7 @@ class ArabicValidationMessagesTest extends TestCase
         // المثبّت يعمل قبل اختيار اللغة.
         'dbname', 'dbuser',
         // مفاتيح تقنية تُرسل كما هي.
-        'broadcast_provider', 'publish', 'remove_image', 'remove_media', 'use_organization_location',
+        'broadcast_provider', 'publish', 'form_key', 'confirm_overlap', 'remove_image', 'remove_media', 'use_organization_location',
         'message_types', 'created_at', 'model', 'ai_assistant',
     ];
 

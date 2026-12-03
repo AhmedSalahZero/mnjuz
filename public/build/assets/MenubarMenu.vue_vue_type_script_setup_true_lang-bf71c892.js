@@ -1,0 +1,1 @@
+import{G as r}from"./index-a90e260d.js";import{I as s,f as t,g as n,ac as p,ad as u,u as c,o as f,G as l}from"./app-3554b531.js";const d=s({__name:"MenubarMenu",props:{value:{}},setup(a){const e=a;return(o,m)=>(f(),t(c(r),p(u(e)),{default:n(()=>[l(o.$slots,"default")]),_:3},16))}});export{d as _};

@@ -8,6 +8,8 @@ import FormTextArea from '@/Components/FormTextArea.vue'
 import MessagingWindowCountdown from '@/Components/ChatComponents/MessagingWindowCountdown.vue'
 import Modal from '@/Components/Modal.vue'
 import ChannelIcon from '@/Components/ChannelIcon.vue'
+import LumoraModal from '@/Components/Lumora/LumoraModal.vue'
+import { showsLumora } from '@/Composables/lumora'
 import { Link, router, useForm, usePage } from '@inertiajs/vue3'
 import { useTrans } from '@/Composables/useTrans'
 
@@ -28,6 +30,8 @@ const props = defineProps({
 	teamMembers: { type: Object, default: () => ({}) },
 	// من يملك «إسناد إلى»: الموظف لم يكن يحمّل القائمة (GET /team محجوب عنه).
 	canAssign: { type: Boolean, default: false },
+	// لامورا مربوطة بالمنشأة؟ (LumoraContactGate::chatProp)
+	lumora: { type: Object, default: null },
 })
 /**
  * ما يظهر تحت الاسم: الرقم على واتساب، واسم المستخدم على غيرها.
@@ -99,6 +103,8 @@ const showAlert = ref(false)
 const displayContact = ref(props.displayContactInfo)
 const ticketState = ref(null)
 const isOpenModal = ref(false)
+const isLumoraOpen = ref(false)
+const lumoraVisible = computed(() => showsLumora(props.lumora, props.contact))
 const user = ref({ label: trans('Unassigned'), value: 0 })
 
 // المكوّن يبقى حيّاً بين المحادثات، فكان المسؤول يُحسب مرّة عند التحميل ويبقى
@@ -266,6 +272,11 @@ const submitForm3 = () => {
 			<!-- gap لا space-x: الأخير هامش فيزيائي على اليسار فلا فراغ بين العناصر في صفحة RTL -->
 			<div class="flex items-center gap-x-4">
 				<MessagingWindowCountdown :contact="contact" />
+				<button v-if="lumoraVisible" type="button" :title="$t('Lumora customer')" :aria-label="$t('Lumora customer')" @click="isLumoraOpen = true"
+					class="text-sm whitespace-nowrap inline-flex items-center justify-center gap-x-2 rounded-md bg-[#4c12a1] px-2 md:px-4 py-1 text-white">
+					<img :src="'/images/lumora.png'" alt="" class="w-5 h-5" />
+					<span class="hidden md:inline">{{ $t('Lumora customer') }}</span>
+				</button>
 				<button v-if="ticketState === 'open' && ticketingIsEnabled" @click="changeTicketStatus('closed')"
 					class="text-sm whitespace-nowrap md:inline-flex hidden justify-center rounded-md border border-transparent bg-red-800 px-4 py-1 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
 					{{ $t('Mark as closed') }}
@@ -337,6 +348,7 @@ const submitForm3 = () => {
 			</div>
 		</div>
 	</div>
+	<LumoraModal v-if="lumoraVisible" :isOpen="isLumoraOpen" :contact="contact" @close="isLumoraOpen = false" />
 	<Modal :label="'Add Note'" :isOpen="isOpenModal">
 		<div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
 			<form @submit.prevent="submitForm()" class="">
