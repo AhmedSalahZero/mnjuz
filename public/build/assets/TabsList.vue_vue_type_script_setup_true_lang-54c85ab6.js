@@ -1,1 +1,0 @@
-import{a7 as a}from"./index-a90e260d.js";import{I as r,f as t,g as l,J as n,u as p,o as c,G as f}from"./app-3554b531.js";const _=r({__name:"TabsList",props:{loop:{type:Boolean},asChild:{type:Boolean},as:{},class:{}},setup(s){const e=s;return(o,m)=>(c(),t(p(a),n(e,{class:"flex w-full border-b"}),{default:l(()=>[f(o.$slots,"default")]),_:3},16))}});export{_};

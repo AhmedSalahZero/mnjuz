@@ -1,0 +1,1 @@
+import{x as s}from"./index-eb69f8b0.js";import{I as t,f as r,g as n,ac as p,ad as c,u as l,o as f,G as m}from"./app-0c1807bb.js";const _=t({__name:"SelectItemText",props:{asChild:{type:Boolean},as:{}},setup(e){const a=e;return(o,u)=>(f(),r(l(s),p(c(a)),{default:n(()=>[m(o.$slots,"default")]),_:3},16))}});export{_ as default};

@@ -1,1 +1,0 @@
-import{ad as r}from"./index-a90e260d.js";import{I as s,f as t,g as n,ac as p,ad as i,u as c,o as d,G as l}from"./app-3554b531.js";const _=s({__name:"ToastProvider",props:{label:{},duration:{},swipeDirection:{},swipeThreshold:{}},setup(e){const a=e;return(o,u)=>(d(),t(c(r),p(i(a)),{default:n(()=>[l(o.$slots,"default")]),_:3},16))}});export{_};
