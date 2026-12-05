@@ -18,6 +18,8 @@ import FormSelect from '@/Components/FormSelect.vue'
 import WhatsappTemplate from '@/Components/WhatsappTemplate.vue'
 import CarouselCardsParameters from '@/Components/CarouselCardsParameters.vue'
 import CampaignContactPicker from '@/Components/CampaignContactPicker.vue'
+import CampaignLumoraAudience from '@/Components/CampaignLumoraAudience.vue'
+import { AUDIENCE_LUMORA, emptyFilters, lumoraRequestFields } from '@/Composables/lumoraAudience.js'
 import { AUDIENCE_CONTACTS, AUDIENCE_GROUP, audienceRequestFields, groupOptions } from '@/Composables/campaignRecipients.js'
 import CarouselCardsStrip from '@/Components/Template/CarouselCardsStrip.vue'
 import { chosenHeaderPreviewSource } from '@/Composables/templateMediaPreview'
@@ -73,6 +75,11 @@ const props = defineProps({
 		default: '',
 	},
 	// أقصى عدد في «جهات اتصال محددة» (config campaigns.max_selected_contacts).
+	// «عملاء لامورا»: null حين لا تُتاح للمنشأة.
+	lumoraAudience: {
+		type: Object,
+		default: null,
+	},
 	maxSelectedContacts: {
 		type: Number,
 		default: 5000,
@@ -164,9 +171,12 @@ const contactGroupOptions = ref([])
 // فلا يُضاف إلى طلبها شيء. ويُرسَلان مع الحملة وحدها (transform).
 const audience = ref(AUDIENCE_GROUP)
 const selectedContacts = ref([])
+const lumoraFilters = ref(emptyFilters())
 const audienceOptions = computed(() => [
 	{ value: AUDIENCE_GROUP, label: trans('Send to a group') },
 	{ value: AUDIENCE_CONTACTS, label: trans('Send to specific contacts') },
+	// أرقام لامورا تُرسل لها حملة واتساب وحدها.
+	...(props.lumoraAudience && (form.channel ?? 'whatsapp') === 'whatsapp' ? [{ value: AUDIENCE_LUMORA, label: trans('Lumora customers') }] : []),
 ])
 const templateOptions = ref([])
 const config = ref(props.settings?.metadata)
@@ -332,8 +342,12 @@ watch(() => props.campaignChannels, (options) => {
 
 // لكل قناة شكل رسالتها: تبديل القناة يبدأ الرسالة من جديد. والمختارون كذلك
 // — جهة واتساب لا تصلها حملة تيليجرام — ولو بُدّلت القناة والمنتقي مخفيّ.
-watch(() => form.channel, () => {
+watch(() => form.channel, (channel) => {
 	selectedContacts.value = []
+	// «عملاء لامورا» لحملة واتساب وحدها.
+	if (audience.value === AUDIENCE_LUMORA && (channel ?? 'whatsapp') !== 'whatsapp') {
+		audience.value = AUDIENCE_GROUP
+	}
 	form.message_text = ''
 	form.subject = ''
 	form.message_media = null
@@ -637,9 +651,12 @@ const transformOptions = (options) => {
 }
 
 // «إرسال إلى» يُضاف إلى طلب الحملة وحده؛ نموذج المحادثة يمرّ كما هو.
-const withAudience = (data) => (props.isCampaignFlow
-	? { ...data, ...audienceRequestFields(audience.value, form.contacts, selectedContacts.value) }
-	: data)
+const withAudience = (data) => {
+	if (!props.isCampaignFlow) return data
+	return audience.value === AUDIENCE_LUMORA
+		? { ...data, ...lumoraRequestFields(lumoraFilters.value) }
+		: { ...data, ...audienceRequestFields(audience.value, form.contacts, selectedContacts.value) }
+}
 
 const submitForm = () => {
 	isLoading.value = true
@@ -894,6 +911,8 @@ watch(
 
 					<FormSelect v-if="audience === AUDIENCE_GROUP" v-model="form.contacts" :options="contactGroupOptions"
 						:required="true" :placeholder="$t('Select group')" :error="form.errors.contacts" />
+
+					<CampaignLumoraAudience v-else-if="audience === AUDIENCE_LUMORA" v-model="lumoraFilters" :error="form.errors.lumora_audience" />
 
 					<CampaignContactPicker v-else v-model="selectedContacts" :channel="form.channel"
 						:limit="maxSelectedContacts" :error="form.errors.contact_uuids" />

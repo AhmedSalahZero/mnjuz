@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreLumoraConnection;
 use App\Models\Addon;
 use App\Models\LumoraConnection;
+use App\Models\LumoraSyncState;
+use App\Models\LumoraWebhookEvent;
 use App\Models\Team;
 use App\Services\Lumora\LumoraConnector;
 use App\Services\Lumora\LumoraContactGate;
@@ -17,6 +19,12 @@ use Inertia\Inertia;
 /** ربط لامورا من صفحة الإضافات: للمالك والمدير. */
 class LumoraSettingsController extends Controller
 {
+    /** بلا واحدة منها يختفي زرها وحده في ملف العميل. */
+    private const WRITE_SCOPES = [...LumoraScopes::RESCHEDULE, ...LumoraScopes::CANCEL, ...LumoraScopes::CREATE_CLIENT];
+
+    /** الأحداث التي يختارها التاجر عند إضافة الوجهة في لامورا. */
+    private const WEBHOOK_EVENTS = ['booking.created', 'booking.updated', 'booking.status_changed', 'booking.deleted', 'client.created', 'client.updated'];
+
     public function __construct(private readonly LumoraConnector $connector)
     {
     }
@@ -33,7 +41,9 @@ class LumoraSettingsController extends Controller
                 'basic' => LumoraScopes::BASIC,
                 'booking' => LumoraScopes::BOOKING,
                 'optional' => [...LumoraScopes::OPTIONAL, LumoraScopes::HEALTH],
+                'write' => self::WRITE_SCOPES,
             ],
+            'webhookEvents' => self::WEBHOOK_EVENTS,
             'modules' => Addon::get(),
         ]);
     }
@@ -56,6 +66,19 @@ class LumoraSettingsController extends Controller
         $this->connector->selectBranches($connection, $validated['branches']);
 
         return back()->with('status', ['type' => 'success', 'message' => __('Branches were saved.')]);
+    }
+
+    /** سر توقيع الأحداث كما تعرضه لامورا عند إضافة الوجهة. */
+    public function webhook(Request $request)
+    {
+        $organizationId = $this->organizationId();
+        $validated = $request->validate(['webhook_secret' => ['required', 'string', 'min:16', 'max:255']]);
+        $connection = $this->connector->find($organizationId);
+        abort_unless($connection !== null, 404);
+
+        $connection->update(['webhook_secret' => trim($validated['webhook_secret'])]);
+
+        return back()->with('status', ['type' => 'success', 'message' => __('The signing secret was saved.')]);
     }
 
     public function destroy()
@@ -89,6 +112,19 @@ class LumoraSettingsController extends Controller
             'can_book' => $connection->hasScopes(LumoraScopes::BOOKING),
             'missing_booking_scopes' => array_values(array_diff(LumoraScopes::BOOKING, $connection->scopes)),
             'missing_optional_scopes' => array_values(array_diff([...LumoraScopes::OPTIONAL, LumoraScopes::HEALTH], $connection->scopes)),
+            'missing_write_scopes' => array_values(array_diff(self::WRITE_SCOPES, $connection->scopes)),
+            'webhook_url' => url('/webhook/lumora/' . $connection->uuid),
+            'has_webhook_secret' => filled($connection->webhook_secret),
+            'webhook_received_at' => $connection->webhook_received_at?->toIso8601String(),
+            'failed_events' => LumoraWebhookEvent::where('connection_id', $connection->id)->where('status', LumoraWebhookEvent::FAILED)->count(),
+        ] + $this->syncView($connection);
+    }
+
+    /** آخر مزامنة كاملة لكل الفروع المختارة، وهل توقفت آخر جولة. */
+    private function syncView(LumoraConnection $connection): array
+    {
+        return \App\Services\Lumora\LumoraAudience::syncStatus($connection) + [
+            'sync_error' => LumoraSyncState::where('connection_id', $connection->id)->whereIn('branch_id', array_column($connection->branches, 'id'))->whereNotNull('last_error')->exists(),
         ];
     }
 }

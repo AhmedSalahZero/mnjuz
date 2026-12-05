@@ -69,6 +69,17 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->runInBackground();
 
+        // نسخة لامورا المحلية: ما فات الأحداث، والأحداث المعلقة.
+        $schedule->command('lumora:sync')
+            ->everyThirtyMinutes()
+            ->withoutOverlapping(60)
+            ->runInBackground();
+
+        // قواعد لامورا: رسائل حان موعدها (التقييم بعد الزيارة وغيره).
+        $schedule->command('lumora:automations')
+            ->everyMinute()
+            ->withoutOverlapping(5);
+
         // الصورة عند Meta لا تنتهي — الذي ينتهي هو **الرابط الموقَّع** الذي
         // نخزّنه (`oe=` بعد نحو ثلاثين يوماً)، فيردّ CDN واتساب 403 والصورة
         // سليمة في مكانها. والمزامنة تُجدّد الإذن لا الصورة.

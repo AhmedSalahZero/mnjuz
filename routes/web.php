@@ -96,6 +96,8 @@ Route::match(['get', 'post'], '/webhook/waba', [App\Http\Controllers\WebhookCont
 // قنوات التواصل الأخرى. يسبق مسار الدفع أدناه لأن ذاك يلتقط مقطعاً واحداً
 // ({processor}) ويرمي استثناءً على أي اسم لا يعرفه — ومقطعان هنا يمنعان
 // التصادم أصلاً، لكن الترتيب يبقى الأوضح لمن يقرأ.
+Route::post('/webhook/lumora/{uuid}', [App\Http\Controllers\LumoraWebhookController::class, 'receive'])
+    ->middleware('throttle:lumora-webhook');
 Route::match(['get', 'post'], '/webhook/channel/{channel}/{account?}', [App\Http\Controllers\ChannelWebhookController::class, 'handle'])
     ->name('channels.webhook');
 Route::match(['get', 'post'], '/webhook/{processor}', [App\Http\Controllers\WebhookController::class, 'processWebhook']);
@@ -223,6 +225,12 @@ Route::middleware(['auth:user'])->group(function () {
                     Route::post('/chats/{uuid}/lumora/bookings/{attempt}/retry', [App\Http\Controllers\User\LumoraBookingController::class, 'retry']);
                     Route::post('/chats/{uuid}/lumora/bookings/{attempt}/close', [App\Http\Controllers\User\LumoraBookingController::class, 'close']);
                 });
+                Route::get('/chats/{uuid}/lumora/cancellation-reasons', [App\Http\Controllers\User\LumoraChangeController::class, 'reasons'])->middleware('throttle:40,1,lumora-file');
+                Route::middleware('throttle:15,1,lumora-change')->group(function () {
+                    Route::post('/chats/{uuid}/lumora/bookings/{booking}/reschedule', [App\Http\Controllers\User\LumoraChangeController::class, 'reschedule']);
+                    Route::post('/chats/{uuid}/lumora/bookings/{booking}/cancel', [App\Http\Controllers\User\LumoraChangeController::class, 'cancel']);
+                    Route::post('/chats/{uuid}/lumora/clients', [App\Http\Controllers\User\LumoraChangeController::class, 'createClient']);
+                });
                 Route::post('/chats/{uuid}/reply-lock', [App\Http\Controllers\User\ReplyLockController::class, 'store'])->middleware('throttle:120,1,reply-lock');
                 Route::delete('/chats/{uuid}/reply-lock', [App\Http\Controllers\User\ReplyLockController::class, 'destroy'])->middleware('throttle:120,1,reply-lock');
 
@@ -278,6 +286,8 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::get('/campaigns/media-history', [App\Http\Controllers\User\CampaignController::class, 'mediaHistory']);
                 // منتقي «جهات اتصال محددة» — قبل /campaigns/{uuid?} وإلّا قُرئ «recipients» uuid حملة.
                 Route::get('/campaigns/recipients', [App\Http\Controllers\User\CampaignController::class, 'recipients']);
+                Route::get('/campaigns/lumora/options', [App\Http\Controllers\User\CampaignController::class, 'lumoraOptions'])->middleware('throttle:30,1,lumora-audience');
+                Route::post('/campaigns/lumora/preview', [App\Http\Controllers\User\CampaignController::class, 'lumoraPreview'])->middleware('throttle:30,1,lumora-audience');
                 Route::get('/campaigns/recipients/ids', [App\Http\Controllers\User\CampaignController::class, 'recipientIds']);
                 Route::delete('/campaigns/media-history/{uuid}', [App\Http\Controllers\User\CampaignController::class, 'deleteMediaHistory']);
                 Route::get('/campaigns/{uuid?}', [App\Http\Controllers\User\CampaignController::class, 'index'])->name('campaigns');
@@ -349,6 +359,13 @@ Route::middleware(['auth:user'])->group(function () {
                     Route::get('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'show']);
                     Route::post('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'save'])->middleware('throttle:10,1,lumora-connect');
                     Route::put('/settings/plugins/lumora/branches', [App\Http\Controllers\User\LumoraSettingsController::class, 'branches'])->middleware('throttle:10,1,lumora-connect');
+                    Route::get('/settings/plugins/lumora/automations', [App\Http\Controllers\User\LumoraAutomationController::class, 'index']);
+                    Route::middleware('throttle:30,1,lumora-rules')->group(function () {
+                        Route::post('/settings/plugins/lumora/automations', [App\Http\Controllers\User\LumoraAutomationController::class, 'store']);
+                        Route::put('/settings/plugins/lumora/automations/{uuid}', [App\Http\Controllers\User\LumoraAutomationController::class, 'update']);
+                        Route::delete('/settings/plugins/lumora/automations/{uuid}', [App\Http\Controllers\User\LumoraAutomationController::class, 'destroy']);
+                    });
+                    Route::put('/settings/plugins/lumora/webhook', [App\Http\Controllers\User\LumoraSettingsController::class, 'webhook'])->middleware('throttle:10,1,lumora-connect');
                     Route::delete('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'destroy']);
                     // قنوات التواصل الأخرى. صفحة مستقلّة عن /settings/whatsapp
                     // عمداً: تلك لها EmbeddedSignup ومسارات Meta الخاصّة بها،

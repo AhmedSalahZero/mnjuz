@@ -214,6 +214,9 @@ class CampaignService
                 // Convert $request->time from organization's timezone to UTC
                 $scheduledAt = $request->skip_schedule ? Carbon::now('UTC') : Carbon::parse($request->time, $timezone)->setTimezone('UTC');
 
+                // عملاء لامورا: الجهات الناقصة تُنشأ هنا، داخل معاملة الحفظ.
+                [$audience, $metadata] = $this->withLumoraAudience($audience, $metadata);
+
                 //Create campaign
                 $campaign = new Campaign;
                 $campaign['organization_id'] = $organizationId;
@@ -231,6 +234,8 @@ class CampaignService
 
                 return $campaign;
             });
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Failed to store campaign', [
                 'error_message' => $e->getMessage(),
@@ -278,6 +283,21 @@ class CampaignService
      */
     private function resolveAudience(object $request, int $organizationId): array
     {
+        // عملاء لامورا: تُحفظ «جهات محددة»، والقائمة تُحسب داخل المعاملة.
+        if ($request instanceof \App\Http\Requests\StoreCampaign && $request->targetsLumora()) {
+            $connection = \App\Services\Lumora\LumoraAudience::connection($organizationId);
+            if ($connection === null) {
+                throw ValidationException::withMessages(['lumora_audience' => __('Lumora customers are not available for this organization.')]);
+            }
+
+            return [
+                'type' => Campaign::AUDIENCE_CONTACTS,
+                'contact_group_id' => Campaign::NO_CONTACT_GROUP,
+                'contact_ids' => null,
+                'lumora' => ['connection' => $connection, 'filters' => \App\Services\Lumora\LumoraAudience::filters($connection, $request->input('lumora_audience'))],
+            ];
+        }
+
         if (($request->audience ?? null) === Campaign::AUDIENCE_CONTACTS) {
             $uuids = \App\Support\CampaignContactSelection::normalize($request->contact_uuids ?? null);
             $contactIds = is_array($uuids)
@@ -310,6 +330,30 @@ class CampaignService
         }
 
         return ['type' => Campaign::AUDIENCE_GROUP, 'contact_group_id' => (int) $contactGroup->id, 'contact_ids' => null];
+    }
+
+    /**
+     * جمهور لامورا ← معرّفات جهات الاتصال (تُنشأ الناقصة ضمن حد الباقة)،
+     * والمرشّحات في metadata للعرض وحده.
+     *
+     * @return array{0: array, 1: array}
+     */
+    private function withLumoraAudience(array $audience, array $metadata): array
+    {
+        if (!isset($audience['lumora'])) {
+            return [$audience, $metadata];
+        }
+
+        ['connection' => $connection, 'filters' => $filters] = $audience['lumora'];
+        $ids = app(\App\Services\Lumora\LumoraAudience::class)->contactIds($connection, $filters);
+        if ($ids === []) {
+            throw ValidationException::withMessages(['lumora_audience' => __('The Lumora customers changed while saving. Try again.')]);
+        }
+
+        $audience['contact_ids'] = $ids;
+        $metadata['lumora_audience'] = $filters + ['contacts' => count($ids), 'computed_at' => now()->toIso8601String()];
+
+        return [$audience, $metadata];
     }
 
     /**
@@ -459,6 +503,8 @@ class CampaignService
         }
 
         return DB::transaction(function () use ($request, $organizationId, $channel, $account, $audience, $payload, $scheduledAt) {
+            [$audience, $metadata] = $this->withLumoraAudience($audience, []);
+
             $campaign = new Campaign;
             $campaign['organization_id'] = $organizationId;
             $campaign['name'] = $request->name;
@@ -467,7 +513,7 @@ class CampaignService
             $campaign['template_id'] = null;
             $campaign['audience'] = $audience['type'];
             $campaign['contact_group_id'] = $audience['contact_group_id'];
-            $campaign['metadata'] = json_encode([]);
+            $campaign['metadata'] = json_encode($metadata);
             $campaign['message_payload'] = \App\Support\JsonText::encode($payload);
             $campaign['created_by'] = auth()->user()->id;
             $campaign['status'] = 'scheduled';

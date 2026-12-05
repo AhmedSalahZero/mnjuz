@@ -21,21 +21,21 @@ class LumoraBookingController extends Controller
 
     public function options(Request $request, string $uuid)
     {
-        return $this->booking($request, $uuid, fn (LumoraBooking $booking) => ['state' => 'ok'] + $booking->options($request->input('branch')));
+        return $this->booking($request, $uuid, fn (LumoraBooking $booking) => ['state' => 'ok'] + $booking->options($request->input('branch')), [], true);
     }
 
     public function days(Request $request, string $uuid)
     {
         return $this->booking($request, $uuid, fn (LumoraBooking $booking) => ['state' => 'ok', 'days' => $booking->days(
             $request->input('branch'), $request->input('services'), $request->input('employee'), $request->input('from')
-        )], ['from' => ['nullable', 'date_format:Y-m-d']] + $this->selection());
+        )], ['from' => ['nullable', 'date_format:Y-m-d']] + $this->selection(), true);
     }
 
     public function times(Request $request, string $uuid)
     {
         return $this->booking($request, $uuid, fn (LumoraBooking $booking) => ['state' => 'ok', 'times' => $booking->times(
             $request->input('branch'), $request->input('services'), $request->input('employee'), $request->input('date')
-        )], ['date' => ['required', 'date_format:Y-m-d']] + $this->selection());
+        )], ['date' => ['required', 'date_format:Y-m-d']] + $this->selection(), true);
     }
 
     public function store(StoreLumoraBooking $request, string $uuid)
@@ -45,24 +45,26 @@ class LumoraBookingController extends Controller
 
     public function retry(string $uuid, string $attempt)
     {
-        return $this->answer($uuid, fn (LumoraContactGate $gate) => (new LumoraBooking($gate))->retry($this->attempt($gate, $attempt)));
+        return $this->answer($uuid, fn (LumoraContactGate $gate) => (new LumoraBooking($gate->context()))->retry($this->attempt($gate, $attempt)));
     }
 
     public function close(string $uuid, string $attempt)
     {
-        return $this->answer($uuid, fn (LumoraContactGate $gate) => (new LumoraBooking($gate))->close($this->attempt($gate, $attempt)));
+        return $this->answer($uuid, fn (LumoraContactGate $gate) => (new LumoraBooking($gate->context()))->close($this->attempt($gate, $attempt)));
     }
 
-    private function booking(Request $request, string $uuid, callable $work, array $rules = []): JsonResponse
+    /** @param bool $read الأيام والأوقات: تكفيها صلاحيات تغيير الموعد أيضاً. */
+    private function booking(Request $request, string $uuid, callable $work, array $rules = [], bool $read = false): JsonResponse
     {
-        return $this->answer($uuid, function (LumoraContactGate $gate) use ($request, $work, $rules) {
-            if (!$gate->connection->hasScopes(LumoraScopes::BOOKING)) {
+        return $this->answer($uuid, function (LumoraContactGate $gate) use ($request, $work, $rules, $read) {
+            if (!$gate->connection->hasScopes(LumoraScopes::BOOKING)
+                && !($read && $gate->connection->hasScopes(LumoraChangeController::RESCHEDULE_SCOPES))) {
                 return ['state' => LumoraException::SCOPE];
             }
 
             $request->validate(['branch' => ['required', 'string', Rule::in(array_column($gate->connection->branches, 'id'))]] + $rules);
 
-            return $work(new LumoraBooking($gate));
+            return $work(new LumoraBooking($gate->context()));
         });
     }
 

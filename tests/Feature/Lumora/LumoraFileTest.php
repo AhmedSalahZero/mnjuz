@@ -76,6 +76,24 @@ class LumoraFileTest extends LumoraTestCase
         $this->file(null, ['refresh' => 1])->assertJsonPath('customer.name', 'سارة علي');
     }
 
+    /** ملف خزّنته النسخة السابقة (بلا أزرار التغيير) لا يُقرأ بعد التحديث. */
+    public function test_a_file_cached_by_the_previous_release_is_not_read(): void
+    {
+        $connection = LumoraConnection::sole();
+        $connection->update(['scopes' => [...$connection->scopes, 'bookings:update', 'bookings:cancel', 'cancellation_reasons:read']]);
+        $phone = \App\Services\PhoneService::toE164($this->contact->getRawOriginal('phone'));
+        $old = "lumora_file_{$connection->id}_{$connection->version}_" . self::BRANCH . '_' . sha1($phone);
+        \Illuminate\Support\Facades\Cache::put($old, encrypt([
+            'branch' => $connection->branches[0],
+            'id' => self::CUSTOMER,
+            'customer' => ['name' => 'سارة قديمة'],
+            'bookings' => ['items' => [['id' => 'b-1', 'reference' => 'LUM-1', 'status' => 'pending', 'start_at' => '2026-12-20T05:00:00Z',
+                'end_at' => '2026-12-20T06:00:00Z', 'is_stay' => false, 'services' => ['قص'], 'employees' => ['منى'], 'total' => 100]], 'next' => null],
+        ]), 120);
+
+        $this->file()->assertOk()->assertJsonPath('state', 'ok')->assertJsonPath('customer.name', 'سارة أحمد');
+    }
+
     public function test_a_customer_who_is_not_in_lumora_is_not_remembered_as_missing(): void
     {
         $client = array_pop($this->clients);

@@ -115,6 +115,24 @@ The `FlowExecutionService` has been extended to:
 - **Use**: only after the contact asks for it, e.g. a "Resubscribe" button that follows the opt-out step.
 - **Behavior**: groups removed at opt-out are not restored (add an `add_to_group` step after it if needed). A contact that never opted out is left as is. The cleared opt-out date is written to the log (`Contact resubscribed to marketing from a flow`).
 
+### 11. Lumora bookings (`lumora`)
+- **Purpose**: Lets a WhatsApp customer book, move or cancel a Lumora appointment, or see their upcoming bookings, without staff.
+- **Shown in the editor** only when the Lumora add-on is on and the organization is connected. The run checks both again.
+- **Configuration**:
+  - `mode` (required): `book`, `reschedule`, `cancel` or `list`.
+  - `branch_id` (required): one of the connection's branches.
+  - `service_ids`: 1–10 Lumora service ids, for `book` only.
+  - `choose_employee`: `book` asks for the employee (up to 9, plus "Any employee").
+  - `intro`: optional text above the first question (max 500).
+  - `language`: `ar`, `en`, or empty for the owner's language.
+- **Outputs**: `done` and `failed` (source handles). An output with no edge ends the flow.
+- **How it talks**: one question at a time (list or buttons), and the customer stays on the step while it asks (`flow_user_data.state`). Each question has a number in its row ids (`lf<step>_<index>`), so a tap on an older question is ignored. A typed title also counts. A reply that matches nothing gets the question again once; the second goes to `failed`. A keyword of another flow wins over the question.
+- **Writing to Lumora** runs in `LumoraFlowWriteJob`, not in the message job. The customer gets "one moment" first. An unclear result (timeout) is sent again with the same key after 30, 60 and 120 seconds. After 10 minutes the customer goes to `failed` and staff get a line in the conversation.
+- **A staff reply midway** ends the session as usual. A write that already started still finishes, and the customer gets a short result message; the flow does not continue.
+- **Goes to `failed`**: not WhatsApp, not connected, branch removed, missing permissions, required booking fields in the branch, no upcoming bookings (`reschedule`, `cancel`, `list`), Lumora refused or did not answer.
+- **Values after `done`**: `{lumora_reference}`, `{lumora_date}`, `{lumora_time}`, `{lumora_service}` in the branch time zone.
+- **Service**: `App\Services\Lumora\LumoraFlowAction`.
+
 ## Flow Execution Process
 
 1. **Flow Detection**: FlowExecutionService detects when a user triggers a flow

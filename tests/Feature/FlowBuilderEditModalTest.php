@@ -25,7 +25,7 @@ class FlowBuilderEditModalTest extends TestCase
     private const ACTIONS = [
         'AddToGroup', 'RemoveFromGroup', 'UpdateContact', 'SendEmail',
         'Delay', 'Webhook', 'Conditional', 'AIResponse', 'AssignAgent',
-        'ResubscribeMarketing',
+        'ResubscribeMarketing', 'Lumora',
     ];
 
     /** بلا نافذة: لا إعداد لها، وحالة التفعيل تُبدَّل من شارة البطاقة. */

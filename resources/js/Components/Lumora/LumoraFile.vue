@@ -8,7 +8,7 @@ const props = defineProps({
     file: { type: Object, required: true },
     base: { type: String, required: true },
 })
-const emit = defineEmits(['refresh', 'settled', 'book', 'branch'])
+const emit = defineEmits(['refresh', 'settled', 'book', 'branch', 'reschedule', 'cancel'])
 const { t, locale } = useI18n()
 
 const tab = ref('summary')
@@ -59,6 +59,7 @@ const statuses = {
     no_show: ['No show', 'text-red-600'],
 }
 const statusLabel = (status) => (statuses[status] ? t(statuses[status][0]) : status)
+const hasActions = computed(() => items.value.some((booking) => booking.can_reschedule || booking.reschedule_note || booking.can_cancel))
 
 // ───── الملف الصحي
 const health = ref(null)
@@ -229,6 +230,7 @@ const cards = computed(() => [
                         <table class="w-full min-w-[34rem] text-start">
                             <thead><tr class="border-b">
                                 <th v-for="label in ['Service', 'Date', 'Branch', 'Employee', 'Status', 'Total']" :key="label" class="py-2 pe-3 text-start font-medium">{{ $t(label) }}</th>
+                                <th v-if="hasActions" class="py-2 text-start font-medium"><span class="sr-only">{{ $t('Actions') }}</span></th>
                             </tr></thead>
                             <tbody>
                                 <tr v-for="booking in items" :key="booking.id" class="border-b last:border-0">
@@ -237,7 +239,12 @@ const cards = computed(() => [
                                     <td class="py-2 pe-3">{{ file.branch.name }}</td>
                                     <td class="py-2 pe-3">{{ booking.employees.join('، ') || '—' }}</td>
                                     <td class="py-2 pe-3" :class="statuses[booking.status]?.[1]">{{ statusLabel(booking.status) }}</td>
-                                    <td class="py-2" dir="ltr">{{ text(booking.total) }}</td>
+                                    <td class="py-2 pe-3"><span dir="ltr">{{ text(booking.total) }}</span></td>
+                                    <td v-if="hasActions" class="py-2 whitespace-nowrap">
+                                        <button v-if="booking.can_reschedule" type="button" :disabled="Boolean(attempt)" class="text-primary underline me-3 disabled:opacity-40" @click="emit('reschedule', booking)">{{ $t('Change time') }}</button>
+                                        <span v-else-if="booking.reschedule_note === 'multi_employee'" class="block text-slate-500 text-xs mb-1 whitespace-normal">{{ $t('This booking has more than one employee. Change its time in Lumora.') }}</span>
+                                        <button v-if="booking.can_cancel" type="button" class="text-red-600 underline" @click="emit('cancel', booking)">{{ $t('Cancel') }}</button>
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>

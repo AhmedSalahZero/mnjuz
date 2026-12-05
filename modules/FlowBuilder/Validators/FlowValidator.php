@@ -419,6 +419,34 @@ class FlowValidator
                 }
                 break;
 
+            // الشكل فقط، كالتحويل: الفرع والخدمات تُفحص عند التشغيل، فلا يتعذّر
+            // حفظ مسار قائم إن أُزيل فرع من الربط.
+            case 'lumora':
+                $mode = $config['mode'] ?? null;
+                $services = $config['service_ids'] ?? [];
+
+                if (!in_array($mode, \App\Services\Lumora\LumoraFlowAction::MODES, true)) {
+                    $fail(__('Choose what the Lumora step does.'));
+                    break;
+                }
+                if (!is_string($config['branch_id'] ?? null) || trim($config['branch_id']) === '') {
+                    $fail(__('Choose the Lumora branch.'));
+                    break;
+                }
+                if ($mode === 'book' && (!is_array($services) || $services === [] || count($services) > \App\Services\Lumora\LumoraFlowAction::MAX_SERVICES
+                    || collect($services)->contains(fn ($id) => !is_string($id) || $id === ''))) {
+                    $fail(__('Choose 1 to :max services for the booking.', ['max' => \App\Services\Lumora\LumoraFlowAction::MAX_SERVICES]));
+                    break;
+                }
+                if (($config['language'] ?? '') !== '' && !in_array($config['language'], \App\Services\Lumora\LumoraFlowAction::LANGUAGES, true)) {
+                    $fail(__('Choose the language of the Lumora step.'));
+                    break;
+                }
+                if (mb_strlen((string) ($config['intro'] ?? '')) > 500) {
+                    $fail(__('The intro text can have at most :max characters.', ['max' => 500]));
+                }
+                break;
+
             default:
                 $fail(empty($actionType)
                     ? __('Choose the action type.')

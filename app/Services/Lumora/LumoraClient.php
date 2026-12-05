@@ -28,12 +28,27 @@ class LumoraClient
     private const BOOKING_TIMEOUT = 20;
     private const DOWN_SECONDS = 30;
     private const MAX_PAGES = 10;
+    /** الأحداث والمزامنة: آخر خانتين من الست، فيبقى للمحادثات أربع. */
+    private const BACKGROUND_SLOTS = 2;
 
     private float $deadline;
+    private bool $background = false;
 
     public function __construct(private LumoraConnection $connection)
     {
         $this->deadline = microtime(true) + self::READ_BUDGET;
+    }
+
+    /**
+     * للعمل في الخلفية (الأحداث، المزامنة): مهلة لكل طلب بلا ميزانية كلية،
+     * فالمزامنة الطويلة لا تنتهي بـ «لامورا متوقفة» وتوقف ملف المحادثة.
+     */
+    public static function background(LumoraConnection $connection): self
+    {
+        $client = new self($connection);
+        $client->background = true;
+
+        return $client;
     }
 
     // ───────────────────── بلا ربط محفوظ (شاشة الربط) ─────────────────────
@@ -97,6 +112,23 @@ class LumoraClient
 
     public function get(string $path, array $query = [], string $kind = 'standard'): array
     {
+        return $this->read($path, $query, $kind)->json();
+    }
+
+    /**
+     * قراءة سجل واحد مع ETag: التغيير بعدها يُرسل به في If-Match.
+     *
+     * @return array{0: array, 1: ?string}
+     */
+    public function getWithEtag(string $path, array $query = []): array
+    {
+        $response = $this->read($path, $query, 'standard');
+
+        return [$response->json(), $response->header('ETag') ?: null];
+    }
+
+    private function read(string $path, array $query, string $kind): Response
+    {
         $this->assertReadable();
 
         $send = fn (string $token) => $this->inSlot(fn () => self::attempt(
@@ -111,8 +143,7 @@ class LumoraClient
                 $response = $send($this->token($kind));
             }
 
-            $json = $response->json();
-            if (!$response->successful() || !is_array($json)) {
+            if (!$response->successful() || !is_array($response->json())) {
                 throw self::failure($response);
             }
         } catch (LumoraException $e) {
@@ -121,7 +152,7 @@ class LumoraClient
 
         $this->markWorking();
 
-        return $json;
+        return $response;
     }
 
     /** @return array{0: array, 1: bool} */
@@ -170,6 +201,50 @@ class LumoraClient
 
             return $response;
         }, self::BOOKING_TIMEOUT * 2);
+
+        if ($response->status() === 429) {
+            $this->remember(self::failure($response));
+        }
+
+        return $response;
+    }
+
+    /**
+     * تغيير في لامورا (إلغاء، تغيير موعد، عميل جديد). الرد يُرجَع كما هو،
+     * والحكم عليه للمستدعي، كما في postBooking.
+     *
+     * @param  array<string, string>  $headers  Idempotency-Key أو If-Match.
+     * @throws LumoraException state = down: لا نعرف هل وصل. state = busy: لم يُرسَل.
+     */
+    public function write(string $method, string $path, array $query, array $body, array $headers): Response
+    {
+        $this->assertConnected();
+
+        $json = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $url = self::url($path) . ($query === [] ? '' : '?' . http_build_query($query));
+        $send = fn (string $token) => self::attempt(fn () => self::http(self::BOOKING_TIMEOUT)
+            ->withToken($token)
+            ->withHeaders($headers)
+            ->withBody($json, 'application/json')
+            ->send($method, $url));
+
+        try {
+            $response = $this->inSlot(function () use ($send) {
+                $response = $send($this->token('standard'));
+
+                if ($response->status() === 401) {
+                    $this->forgetToken('standard');
+
+                    return $send($this->token('standard'));
+                }
+
+                return $response;
+            }, self::BOOKING_TIMEOUT * 2);
+        } catch (LumoraException $e) {
+            // انقطاع هنا لا يعني أن لامورا متوقفة: المستدعي يقرأ السجل بعده
+            // ليعرف هل وصل التغيير، فلا نوقف القراءة.
+            throw $e->state === LumoraException::DOWN ? $e : $this->remember($e);
+        }
 
         if ($response->status() === 429) {
             $this->remember(self::failure($response));
@@ -283,6 +358,10 @@ class LumoraClient
 
     private function remaining(): int
     {
+        if ($this->background) {
+            return self::READ_TIMEOUT;
+        }
+
         $left = $this->deadline - microtime(true);
 
         if ($left < 0.5) {
@@ -309,7 +388,7 @@ class LumoraClient
 
     private function takeSlot(int $seconds): ?Lock
     {
-        for ($n = 0; $n < self::SLOTS; $n++) {
+        for ($n = $this->background ? self::SLOTS - self::BACKGROUND_SLOTS : 0; $n < self::SLOTS; $n++) {
             $lock = Cache::lock($this->key("slot_{$this->connection->id}_{$n}"), $seconds);
             if ($lock->get()) {
                 return $lock;

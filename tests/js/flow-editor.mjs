@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { remapListEdges, outgoingEdgeCount, flowSignature, edgeIdFor } from '../../modules/FlowBuilder/Pages/User/Components/vue-flow/flowEdges.js'
 import { nextNodeId, duplicateNode } from '../../modules/FlowBuilder/Pages/User/Components/vue-flow/flowNodes.js'
+import { emptyLumoraConfig, cleanLumoraConfig, lumoraWarnings } from '../../modules/FlowBuilder/Pages/User/Components/vue-flow/lumoraStep.js'
 
 let checks = 0
 const fail = []
@@ -34,6 +35,26 @@ const edge = (source, sourceHandle, target) => ({
     targetHandle: null,
 })
 const route = (edges) => edges.map((e) => `${e.source}:${e.sourceHandle ?? '-'}>${e.target}`).join(' ')
+
+// ------------------------------------------------ خطوة لامورا
+
+{
+    const branches = [{ id: 'b-1', name: 'الرئيسي' }]
+    is(emptyLumoraConfig(branches).branch_id, 'b-1', 'فرع واحد يُختار مسبقاً')
+    is(emptyLumoraConfig([...branches, { id: 'b-2', name: 'ب' }]).branch_id, '', 'فرعان: لا اختيار مسبق')
+
+    const many = Array.from({ length: 12 }, (_, i) => `s-${i}`)
+    is(cleanLumoraConfig({ mode: 'book', branch_id: 'b-1', service_ids: [...many, 's-0'] }).service_ids.length, 10, 'عشر خدمات على الأكثر وبلا تكرار')
+    is(cleanLumoraConfig({ mode: 'cancel', service_ids: ['s-1'], choose_employee: true }).service_ids.length, 0, 'الإلغاء لا يحفظ خدمات')
+    is(cleanLumoraConfig({ mode: 'cancel', choose_employee: true }).choose_employee, false, 'الإلغاء لا يسأل الموظف')
+    is(cleanLumoraConfig({ mode: 'x' }).mode, 'book', 'نوع غريب يصير حجزاً')
+    is(cleanLumoraConfig({ language: 'fr' }).language, '', 'لغة غير مدعومة = لغة المنشأة')
+
+    is(lumoraWarnings({ mode: 'book' }, null)[0], 'Lumora is not connected, so this step sends the customer to Failed.', 'بلا ربط: تنبيه واحد')
+    const warnings = lumoraWarnings({ mode: 'book', branch_id: 'gone', service_ids: [] }, { branches, missing: ['book'] })
+    is(warnings.length, 3, 'فرع أُزيل، وبلا خدمات، وصلاحيات ناقصة')
+    is(lumoraWarnings({ mode: 'list', branch_id: 'b-1' }, { branches, missing: ['book'] }).length, 0, 'العرض لا يحتاج خدمات ولا صلاحيات الحجز')
+}
 
 // ------------------------------------------------ حذف صفّ من القائمة
 
@@ -151,6 +172,8 @@ const files = [
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/Conditional-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/AIResponse-node.vue',
     'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/AssignAgent-node.vue',
+    'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/actions/Lumora-node.vue',
+    'modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Action-node.vue',
     'resources/js/Components/FormInput.vue',
     'resources/js/Components/FormSelect.vue',
     'resources/js/Components/FormTextArea.vue',

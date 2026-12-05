@@ -29,7 +29,7 @@ class AutomationTranslationTest extends TestCase
      * أيّ إضافة هنا قرارٌ يُراجع، لا مخرجٌ لإسكات الفحص.
      */
     private const SAME_IN_EVERY_LANGUAGE = [
-        'Webhook', 'Webhook:', 'WhatsApp', 'Telegram', 'API', 'URL', 'SMTP', 'TLS', 'SSL', 'POST', 'GET', 'PUT', 'PATCH', 'DELETE',
+        'Webhook', 'Webhook:', 'WhatsApp', 'Telegram', 'Lumora', 'API', 'URL', 'SMTP', 'TLS', 'SSL', 'POST', 'GET', 'PUT', 'PATCH', 'DELETE',
     ];
 
     /**
@@ -39,7 +39,7 @@ class AutomationTranslationTest extends TestCase
      */
     private const SAME_BY_LANGUAGE = [
         'es' => ['ID', 'Audio', 'Error'],
-        'fr' => ['Image', 'Document', 'Section', 'ID', 'Description', 'Audio', 'Minutes', 'minutes', 'Action', 'Actions', 'Configuration', 'Messages', 'Source'],
+        'fr' => ['Image', 'Document', 'Section', 'ID', 'Description', 'Audio', 'Minutes', 'minutes', 'Action', 'Actions', 'Configuration', 'Messages', 'Source', 'Services'],
         'sw' => ['Video'],
         'tr' => ['Video', 'Model'],
         'ar' => [],

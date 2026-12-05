@@ -56,7 +56,8 @@ class ProcessAutoReplyJob implements ShouldQueue
                 return;
             }
 
-            if (WorkingHoursService::isOutsideConfiguredHours($this->organizationId)) {
+            if (WorkingHoursService::isOutsideConfiguredHours($this->organizationId)
+                && !\App\Services\Lumora\LumoraTemplateButton::continuesAfterHours((int) Chat::whereKey($this->chatId)->value('contact_id'))) {
                 Log::info('AutoReply skipped - outside organization working hours', [
                     'organization_id' => $this->organizationId,
                     'chat_id' => $this->chatId,

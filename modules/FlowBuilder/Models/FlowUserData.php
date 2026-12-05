@@ -12,6 +12,9 @@ class FlowUserData extends Model
     protected $guarded = [];
     public $timestamps = true;
 
+    /** خطوة لامورا: المرحلة وما اختاره العميل ونتيجة الحجز. */
+    protected $casts = ['state' => 'array'];
+
     public function incrementStep()
     {
 		// logger('--from incrementStep'.$this->current_step);

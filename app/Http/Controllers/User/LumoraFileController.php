@@ -27,7 +27,10 @@ class LumoraFileController extends Controller
             $branches = array_map(fn ($b) => ['id' => $b['id'], 'name' => $b['name']], $gate->connection->branches);
 
             if (isset($file['state'])) {
-                return $file + ['branches' => $branches];
+                return $file + [
+                    'branches' => $branches,
+                    'can_create_client' => $file['state'] === 'not_found' && $gate->connection->hasScopes(LumoraScopes::CREATE_CLIENT),
+                ];
             }
 
             ActivityLogger::log(ActivityLogger::LUMORA_FILE_OPENED, $gate->label(), 'contact', $gate->contact->id, [], (int) $gate->contact->organization_id);
@@ -37,10 +40,10 @@ class LumoraFileController extends Controller
                 'branch' => $file['branch'],
                 'branches' => $branches,
                 'customer' => $gate->hidesNumbers() ? LumoraCustomerFile::maskNumbers($file['customer']) : $file['customer'],
-                'bookings' => $file['bookings'],
+                'bookings' => $this->withActions($file['bookings'], $gate),
                 'can_book' => $gate->connection->hasScopes(LumoraScopes::BOOKING),
                 'can_view_health' => $gate->canViewHealth() && $gate->connection->hasScopes([LumoraScopes::HEALTH]),
-                'open_attempt' => (new LumoraBooking($gate))->openAttempt($file['branch']['id'], $file['id']),
+                'open_attempt' => (new LumoraBooking($gate->context()))->openAttempt($file['branch']['id'], $file['id']),
             ];
         });
     }
@@ -54,7 +57,7 @@ class LumoraFileController extends Controller
             $file = new LumoraCustomerFile($gate->connection, $gate->phone);
             $opened = $file->open($branch, false);
 
-            return isset($opened['state']) ? $opened : ['state' => 'ok'] + $file->bookings($branch, $opened['id'], $request->input('cursor'));
+            return isset($opened['state']) ? $opened : ['state' => 'ok'] + $this->withActions($file->bookings($branch, $opened['id'], $request->input('cursor')), $gate);
         });
     }
 
@@ -83,6 +86,22 @@ class LumoraFileController extends Controller
 
             return ['state' => 'ok', 'health' => $file->health($branch, $customerId)];
         });
+    }
+
+    /** أزرار التغيير والإلغاء لكل حجز، حسب حالته وصلاحيات الربط. */
+    private function withActions(array $bookings, LumoraContactGate $gate): array
+    {
+        $canMove = $gate->connection->hasScopes(LumoraChangeController::RESCHEDULE_SCOPES);
+        $canCancel = $gate->connection->hasScopes(LumoraScopes::CANCEL);
+
+        $bookings['items'] = array_map(fn (array $item) => $item + [
+            'can_reschedule' => $canMove && $item['movable'],
+            // الزر مخفي لحجز بأكثر من موظف، والسطر يقول أين يتغيّر.
+            'reschedule_note' => $canMove && $item['changeable'] && !$item['movable'] ? 'multi_employee' : null,
+            'can_cancel' => $canCancel && $item['changeable'],
+        ], $bookings['items']);
+
+        return $bookings;
     }
 
     private function branch(Request $request, LumoraContactGate $gate, bool $required = true): ?string

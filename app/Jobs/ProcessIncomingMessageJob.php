@@ -96,7 +96,11 @@ class ProcessIncomingMessageJob implements ShouldQueue
               
 
                 $isMessageLimitReached = SubscriptionService::isSubscriptionFeatureLimitReached($this->organizationId, 'message_limit');
-                if (!$isMessageLimitReached) {
+                // ضغطة زر قاعدة لامورا، أو رد في المسار الذي بدأه: العميل يرد
+                // على رسالة التاجر، فلا «نحن خارج ساعات العمل» والمسار يكمل.
+                $lumoraTap = $this->lumoraButtonTap();
+                $lumoraFlowGoesOn = $lumoraTap === null && \App\Services\Lumora\LumoraTemplateButton::continuesAfterHours((int) $contact->id);
+                if (!$isMessageLimitReached && $lumoraTap === null && !$lumoraFlowGoesOn) {
                     $this->maybeSendWorkingHoursAwayNotice($chat, $contact);
                 }
 
@@ -117,10 +121,16 @@ class ProcessIncomingMessageJob implements ShouldQueue
                             ]);
                         }
                     }
+                } elseif ($lumoraTap !== null) {
+                    // زر قالب من قاعدة لامورا: يبدأ مسار الزر، ولا تصل الضغطة
+                    // إلى الردود الآلية. خارج ساعات العمل أيضاً، كزر الموقع.
+                    if (!$isMessageLimitReached) {
+                        \App\Jobs\StartLumoraButtonFlow::dispatch((int) $chat->id, $lumoraTap[0], $lumoraTap[1])->onQueue('autoreplies');
+                    }
                 } elseif (
                     !$isMessageLimitReached
                     && $this->shouldCheckAutoReply()
-                    && !WorkingHoursService::isOutsideConfiguredHours($this->organizationId)
+                    && ($lumoraFlowGoesOn || !WorkingHoursService::isOutsideConfiguredHours($this->organizationId))
                 ) {
                     ProcessAutoReplyJob::dispatch(
                         $chat->id,
@@ -349,6 +359,16 @@ class ProcessIncomingMessageJob implements ShouldQueue
         }
 
         return TemplateLocationButton::templateUuidFromPayload($this->message['button']['payload'] ?? null);
+    }
+
+    /** @return array{0: string, 1: int}|null تشغيل قاعدة لامورا ورقم الزر. */
+    private function lumoraButtonTap(): ?array
+    {
+        if (($this->message['type'] ?? null) !== 'button') {
+            return null;
+        }
+
+        return \App\Services\Lumora\LumoraTemplateButton::parse($this->message['button']['payload'] ?? null);
     }
 
     /**

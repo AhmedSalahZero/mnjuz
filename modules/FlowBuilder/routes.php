@@ -14,6 +14,7 @@ Route::middleware([
 ])->group(function () {
     Route::prefix('/automation/flows')->group(function () {
         Route::get('/', [Modules\FlowBuilder\Controllers\FlowController::class, 'index']);                      // List all flows
+        Route::get('/lumora/services', [Modules\FlowBuilder\Controllers\FlowController::class, 'lumoraServices'])->middleware('throttle:30,1,lumora-flow');
         Route::get('/{flow}', [Modules\FlowBuilder\Controllers\FlowController::class, 'view']); 
         Route::post('/', [Modules\FlowBuilder\Controllers\FlowController::class, 'store']);                     // Create a new flow
         Route::get('/duplicate/{uuid}', [Modules\FlowBuilder\Controllers\FlowController::class, 'duplicate']);

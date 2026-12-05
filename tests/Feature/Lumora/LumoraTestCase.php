@@ -52,6 +52,12 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
     protected array $employees = [];
     protected array $customFields = [];
     protected array $times = [];
+    /** أسباب الإلغاء كما تعيدها cancellation-reasons. */
+    protected array $reasons = [];
+    /** ETag كل حجز: يزيد مع كل تغيير. */
+    protected array $etags = [];
+    /** مفاتيح Idempotency-Key المحفوظة: النص والرد الأول. */
+    protected array $idempotency = [];
     private int $tokens = 0;
 
     protected function setUp(): void
@@ -104,6 +110,14 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
         if ($path === '/branches') {
             return $this->page(array_map(fn ($id) => $this->branch($id), $this->branchIds));
         }
+        if ($path === '/clients' && $request->method() === 'POST') {
+            return $this->keyed($request, fn () => $this->createClient($request));
+        }
+        if ($path === '/clients' && !isset($query['phone'])) {
+            $rows = array_values(array_filter($this->clients, fn ($c) => in_array($query['branch_id'] ?? null, $c['_branches'] ?? [self::BRANCH], true)));
+
+            return $this->paged(array_map(fn ($c) => array_diff_key($c, ['_search' => 1, '_branches' => 1]), $rows), $query);
+        }
         if ($path === '/clients') {
             $phone = preg_replace('/\D/', '', $query['phone'] ?? '');
 
@@ -118,8 +132,35 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
         if ($path === '/bookings' && $request->method() === 'POST') {
             return $this->data($this->booking('new-booking', ['reference' => 'LUM-2026-000001', 'total' => 138]), 201);
         }
+        if ($path === '/bookings' && !isset($query['customer_id'])) {
+            return $this->paged($this->bookings, $query);
+        }
         if ($path === '/bookings') {
-            return $this->page($this->bookings);
+            // كلامورا: الأبعد أولاً بـ sort=-start_at، وصفحات بحجم per_page.
+            $rows = $this->bookings;
+            if (($query['sort'] ?? null) === '-start_at') {
+                usort($rows, fn ($a, $b) => strcmp((string) $b['start_at'], (string) $a['start_at']));
+            }
+
+            return $this->paged($rows, $query);
+        }
+        if (preg_match('#^/bookings/([^/]+)/reschedule$#', $path, $m) && $request->method() === 'POST') {
+            return $this->rescheduleAnswer($request, $m[1]);
+        }
+        if (preg_match('#^/bookings/([^/]+)/cancel$#', $path, $m) && $request->method() === 'POST') {
+            return $this->keyed($request, fn () => $this->cancelAnswer($request, $m[1]));
+        }
+        if (preg_match('#^/bookings/([^/]+)$#', $path, $m) && $request->method() === 'GET') {
+            $index = $this->bookingIndex($m[1]);
+
+            return $index === null ? $this->error(404, 'not_found') : $this->data($this->bookings[$index], 200, ['ETag' => $this->etag($m[1])]);
+        }
+        if ($path === '/cancellation-reasons') {
+            if (($query['place'] ?? null) !== 'booking_staff') {
+                return $this->error(422, 'validation_failed', ['fields' => ['place' => ['Use booking_staff.']]]);
+            }
+
+            return $this->page(array_values(array_filter($this->reasons, fn ($r) => !isset($query['is_active']) || (bool) $r['is_active'] === ($query['is_active'] === '1'))));
         }
         if ($path === '/services') {
             return $this->paged($this->services, $query);
@@ -145,6 +186,118 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
         }
 
         return $this->error(404, 'not_found');
+    }
+
+    // ------------------------------------------------- الكتابة
+
+    /** POST بمفتاح: نفس المفتاح بنص آخر يُرفض، وبالنص نفسه يعيد الرد الأول. */
+    private function keyed(HttpRequest $request, callable $work)
+    {
+        $key = $request->header('Idempotency-Key')[0] ?? null;
+        if (!$key) {
+            return $this->error(422, 'idempotency_key_required');
+        }
+        $stored = $this->idempotency[$key] ?? null;
+        if ($stored !== null) {
+            return $stored['body'] === $request->body()
+                ? Http::response($stored['json'], $stored['status'])
+                : $this->error(422, 'idempotency_key_reused');
+        }
+
+        $response = $work();
+        $psr = $response->wait();
+        $this->idempotency[$key] = ['body' => $request->body(), 'json' => json_decode((string) $psr->getBody(), true), 'status' => $psr->getStatusCode()];
+
+        return Http::response($this->idempotency[$key]['json'], $this->idempotency[$key]['status']);
+    }
+
+    private function createClient(HttpRequest $request)
+    {
+        $data = $request->data();
+        if (trim((string) ($data['name'] ?? '')) === '') {
+            return $this->error(422, 'validation_failed', ['fields' => ['name' => ['The name field is required.']]]);
+        }
+        $client = $this->lumoraClient([
+            'id' => 'created-' . (count($this->clients) + 1),
+            'name' => $data['name'],
+            'phone' => $data['phone'] ?? null,
+            'phone_country_code' => null,
+            'gender' => $data['gender'] ?? null,
+            'preferred_language' => $data['preferred_language'] ?? null,
+            'tag_ids' => [], 'group_ids' => [], 'total_bookings' => 0,
+            '_search' => preg_replace('/\D/', '', (string) ($data['phone'] ?? '')),
+        ]);
+        $this->clients[] = $client;
+
+        return $this->data(array_diff_key($client, ['_search' => 1, '_branches' => 1]), 201);
+    }
+
+    private function rescheduleAnswer(HttpRequest $request, string $id)
+    {
+        $index = $this->bookingIndex($id);
+        if ($index === null) {
+            return $this->error(404, 'not_found');
+        }
+        $ifMatch = $request->header('If-Match')[0] ?? null;
+        if (!$ifMatch) {
+            return $this->error(428, 'precondition_required');
+        }
+        if ($ifMatch !== $this->etag($id)) {
+            return $this->error(412, 'precondition_failed');
+        }
+        $data = $request->data();
+        $start = \Carbon\CarbonImmutable::parse($data['start_at']);
+        $length = \Carbon\CarbonImmutable::parse($this->bookings[$index]['start_at'])->diffInMinutes(\Carbon\CarbonImmutable::parse($this->bookings[$index]['end_at']));
+        $this->bookings[$index]['start_at'] = $start->utc()->format('Y-m-d\TH:i:s\Z');
+        $this->bookings[$index]['end_at'] = $start->addMinutes($length)->utc()->format('Y-m-d\TH:i:s\Z');
+        if (isset($data['employee_id'])) {
+            $this->bookings[$index]['services'] = array_map(fn ($s) => ['employee_id' => $data['employee_id']] + $s, $this->bookings[$index]['services']);
+        }
+        $this->etags[$id] = ($this->etags[$id] ?? 1) + 1;
+
+        return $this->data($this->bookings[$index], 200, ['ETag' => $this->etag($id)]);
+    }
+
+    private function cancelAnswer(HttpRequest $request, string $id)
+    {
+        $index = $this->bookingIndex($id);
+        if ($index === null) {
+            return $this->error(404, 'not_found');
+        }
+        $data = $request->data();
+        if (!in_array($data['cancellation_reason_id'] ?? null, array_column($this->reasons, 'id'), true)) {
+            return $this->error(422, 'validation_failed', ['fields' => ['cancellation_reason_id' => ['The selected cancellation reason id is invalid.']]]);
+        }
+        if (!in_array($this->bookings[$index]['status'], ['pending', 'confirmed'], true)) {
+            return $this->error(409, 'invalid_status_transition');
+        }
+        $this->bookings[$index]['status'] = 'cancelled';
+        $this->bookings[$index]['cancellation_reason_id'] = $data['cancellation_reason_id'];
+        $this->bookings[$index]['cancellation_note'] = $data['cancellation_note'] ?? null;
+        $this->etags[$id] = ($this->etags[$id] ?? 1) + 1;
+
+        return $this->data($this->bookings[$index]);
+    }
+
+    protected function bookingIndex(string $id): ?int
+    {
+        foreach ($this->bookings as $index => $booking) {
+            if ($booking['id'] === $id) {
+                return $index;
+            }
+        }
+
+        return null;
+    }
+
+    protected function etag(string $id): string
+    {
+        return '"' . $id . '-v' . ($this->etags[$id] ?? 1) . '"';
+    }
+
+    protected function reason(string $id, string $label, bool $active = true): array
+    {
+        return ['id' => $id, 'label' => $label, 'is_active' => $active, 'sort_order' => 0, 'places' => ['booking_staff']];
     }
 
     private function tokenAnswer(HttpRequest $request)
@@ -234,7 +387,9 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
         return array_merge([
             'id' => $id, 'reference' => 'LUM-' . $id, 'branch_id' => self::BRANCH, 'status' => 'pending',
             'start_at' => '2026-12-20T17:30:00Z', 'end_at' => '2026-12-20T18:00:00Z', 'is_stay' => false, 'total' => 290,
-            'services' => [['service_id' => self::SERVICE_2, 'service_name' => 'صبغة', 'employee_name' => 'منى', 'quantity' => 1, 'price' => 290]],
+            // لامورا ترجع رقم العميل في الحجز محلياً بلا كود الدولة (جُرّب 2026-12-03).
+            'customer' => ['id' => self::CUSTOMER, 'name' => 'سارة أحمد', 'phone' => '0500000001', 'email' => null],
+            'services' => [['service_id' => self::SERVICE_2, 'service_name' => 'صبغة', 'employee_id' => self::EMPLOYEE, 'employee_name' => 'منى', 'quantity' => 1, 'price' => 290]],
         ], $merge);
     }
 
