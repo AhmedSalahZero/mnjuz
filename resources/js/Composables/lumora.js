@@ -50,6 +50,13 @@ export function branchTime(iso, timezone, locale = 'ar', options = { dateStyle: 
     return new Intl.DateTimeFormat(`${locale}-u-nu-latn-ca-gregory`, { timeZone: timezone || 'Asia/Riyadh', ...options }).format(date)
 }
 
+/** وقت بتوقيت من يقرأ (آخر مزامنة، آخر حدث) بلغة الواجهة وأرقام لاتينية. */
+export function localTime(iso, locale = 'ar') {
+    const date = new Date(iso ?? '')
+    if (!iso || Number.isNaN(date.getTime())) return ''
+    return new Intl.DateTimeFormat(`${locale}-u-nu-latn-ca-gregory`, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
 /** يوم بلا وقت (2026-12-03): لا تنقله المناطق الزمنية يوماً. */
 export function plainDay(day, locale = 'ar', options = { day: 'numeric', month: 'long', year: 'numeric' }) {
     return /^\d{4}-\d{2}-\d{2}$/.test(day ?? '') ? branchTime(`${day}T12:00:00Z`, 'UTC', locale, options) : '—'
@@ -101,4 +108,15 @@ export const bookingMessages = {
     unknown: 'We do not know whether the last booking went through. Check it before booking again.',
     sending: 'The booking is still being sent. Try again in a minute.',
     attempt_open: 'We do not know whether the last booking went through. Check it before booking again.',
+}
+
+/** نص حالات تغيير الموعد والإلغاء وإضافة العميل (مفاتيح ترجمة). */
+export const changeMessages = {
+    slot_taken: 'The time is no longer available. Choose another time.',
+    changed: 'The booking was changed in Lumora meanwhile. Review it and try again.',
+    booking_not_found: 'This booking was not found for this customer.',
+    not_changeable: 'This booking can no longer be changed.',
+    unknown: 'We do not know whether the change went through. Review the booking in the customer file.',
+    refused: 'Lumora refused the change.',
+    change_in_progress: 'Someone else is changing this booking now. Try again in a minute.',
 }

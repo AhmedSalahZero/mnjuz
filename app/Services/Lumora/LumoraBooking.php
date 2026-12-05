@@ -30,10 +30,10 @@ class LumoraBooking
     private LumoraCustomerFile $file;
     private LumoraClient $client;
 
-    public function __construct(private LumoraContactGate $gate)
+    public function __construct(private LumoraBookingContext $context, ?LumoraClient $client = null)
     {
-        $this->connection = $gate->connection;
-        $this->file = new LumoraCustomerFile($gate->connection, (string) $gate->phone);
+        $this->connection = $context->connection;
+        $this->file = new LumoraCustomerFile($context->connection, $context->phone, $client);
         $this->client = $this->file->client();
     }
 
@@ -142,7 +142,8 @@ class LumoraBooking
         return collect($times)->map(fn ($time) => [
             'time' => $time['time'],
             'start_at' => $time['start_at'],
-            'employee_ids' => array_values(array_intersect($time['employee_ids'] ?? [], $employee !== null ? [$employee] : $able)),
+            // الموظف المختار يُقبل إن كان يقدّم الخدمات: الطلب قد لا يأتي من الواجهة.
+            'employee_ids' => array_values(array_intersect($time['employee_ids'] ?? [], $employee !== null ? array_intersect([$employee], $able) : $able)),
         ])->filter(fn ($time) => $time['employee_ids'] !== [])->values()->all();
     }
 
@@ -217,15 +218,15 @@ class LumoraBooking
             'employee_id' => $employee,
             'start_at' => $input['start_at'],
             'notes' => $input['notes'] ?? null,
-            'source' => 'staff',
+            'source' => $this->context->source,
             'custom_fields' => $fields ?: null,
         ], fn ($value) => $value !== null), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         try {
             $attempt = LumoraBookingAttempt::create([
-                'organization_id' => $this->gate->contact->organization_id,
-                'contact_id' => $this->gate->contact->id,
-                'user_id' => $this->gate->user->id,
+                'organization_id' => $this->context->contact->organization_id,
+                'contact_id' => $this->context->contact->id,
+                'user_id' => $this->context->userId,
                 'app_id' => $this->connection->app_id,
                 'branch_id' => $branchId,
                 'customer_id' => $customerId,
@@ -339,7 +340,7 @@ class LumoraBooking
             'open_key' => null,
             'body' => '',
         ]);
-        ActivityLogger::log(ActivityLogger::LUMORA_BOOKING_CREATED, $this->gate->label(), 'contact', $this->gate->contact->id, [], (int) $attempt->organization_id);
+        ActivityLogger::log(ActivityLogger::LUMORA_BOOKING_CREATED, $this->context->label(), 'contact', $this->context->contact->id, [], (int) $attempt->organization_id);
 
         return $this->answer($attempt);
     }
@@ -385,7 +386,7 @@ class LumoraBooking
     {
         $body = json_decode($attempt->body, true) ?: [];
         // جهة أخرى بالرقم نفسه تراها، ولا تعيد إرسالها إلا من محادثتها.
-        $isHere = (int) $attempt->contact_id === (int) $this->gate->contact->id;
+        $isHere = (int) $attempt->contact_id === (int) $this->context->contact->id;
 
         return [
             'uuid' => (string) $attempt->uuid,
@@ -398,15 +399,15 @@ class LumoraBooking
 
     private function byFormKey(string $key): ?LumoraBookingAttempt
     {
-        return LumoraBookingAttempt::where('organization_id', $this->gate->contact->organization_id)
-            ->where('contact_id', $this->gate->contact->id)
+        return LumoraBookingAttempt::where('organization_id', $this->context->contact->organization_id)
+            ->where('contact_id', $this->context->contact->id)
             ->where('form_key', $key)
             ->first();
     }
 
     private function openKey(string $branchId, string $customerId): string
     {
-        return "{$this->gate->contact->organization_id}:{$branchId}:{$customerId}";
+        return "{$this->context->contact->organization_id}:{$branchId}:{$customerId}";
     }
 
     private function timezone(string $branchId): string

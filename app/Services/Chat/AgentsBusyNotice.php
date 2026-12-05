@@ -312,7 +312,9 @@ class AgentsBusyNotice
         }
 
         // زرّ «طلب الموقع» في قالب: payload رمزٌ داخلي، وجوابه طلب الموقع وحده.
-        return !($type === 'button' && TemplateLocationButton::isReservedPayload($data['button']['payload'] ?? null));
+        // وزر قالب قاعدة لامورا: جوابه مسار الزر.
+        return !($type === 'button' && (TemplateLocationButton::isReservedPayload($data['button']['payload'] ?? null)
+            || \App\Services\Lumora\LumoraTemplateButton::isReservedPayload($data['button']['payload'] ?? null)));
     }
 
     private function throttleKey(int $organizationId, int $contactId): string

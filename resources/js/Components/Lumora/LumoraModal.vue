@@ -10,6 +10,8 @@ import { useI18n } from 'vue-i18n'
 import Modal from '@/Components/Modal.vue'
 import LumoraFile from './LumoraFile.vue'
 import LumoraBooking from './LumoraBooking.vue'
+import LumoraCancel from './LumoraCancel.vue'
+import LumoraNewClient from './LumoraNewClient.vue'
 import { readError, readState } from '@/Composables/lumora'
 import { useRtl } from '@/Composables/useRtl'
 
@@ -27,6 +29,8 @@ const loading = ref(false)
 const file = ref(null)
 // نتيجة «تأكد الآن»: تبقى ظاهرة بعد إعادة قراءة الملف.
 const notice = ref('')
+// الحجز الذي يُغيَّر موعده أو يُلغى.
+const target = ref(null)
 let request = 0
 
 const base = computed(() => `/chats/${props.contact.uuid}/lumora`)
@@ -37,6 +41,7 @@ const reset = () => {
     loading.value = false
     file.value = null
     notice.value = ''
+    target.value = null
 }
 
 const close = () => {
@@ -69,7 +74,19 @@ const load = async ({ refresh = false, branch = null } = {}) => {
 
 const reload = () => {
     notice.value = ''
+    target.value = null
     load({ refresh: true, branch: file.value?.branch?.id ?? null })
+}
+
+const change = (kind, booking) => {
+    target.value = booking
+    step.value = kind
+}
+
+// العميل أُضيف: يفتح ملفه في الفرع الذي أُضيف فيه.
+const created = (branch) => {
+    notice.value = t('The customer was added to Lumora.')
+    load({ refresh: true, branch })
 }
 
 const settled = (message) => {
@@ -96,7 +113,7 @@ const canRefresh = computed(() => !['unsupported_channel', 'not_connected', 'rec
 </script>
 
 <template>
-    <Modal :isOpen="isOpen" :label="$t('Lumora')" :closeBtn="true" :maxWidth="step === 'intro' || (file && file.state !== 'ok') ? 'max-w-md' : 'max-w-4xl'" @close="close">
+    <Modal :isOpen="isOpen" :label="$t('Lumora')" :closeBtn="true" :maxWidth="step === 'intro' || step === 'new_client' || (file && file.state !== 'ok') ? 'max-w-md' : 'max-w-4xl'" @close="close">
         <div class="pt-4 text-start" :dir="isRtl ? 'rtl' : 'ltr'" :data-lumora-step="step">
             <p v-if="notice" class="mb-4 rounded-lg bg-slate-100 p-3 text-sm" role="status">{{ notice }}</p>
 
@@ -110,11 +127,17 @@ const canRefresh = computed(() => !['unsupported_channel', 'not_connected', 'rec
 
             <div v-else-if="loading" class="py-16 text-center text-sm text-slate-500" role="status">{{ $t('Loading') }}…</div>
 
+            <LumoraNewClient v-else-if="step === 'new_client' && file?.state === 'not_found'" :base="base" :branches="file.branches" :contact="contact"
+                @back="step = 'file'" @created="created" />
+
             <!-- غير مسجّل -->
             <div v-else-if="file?.state === 'not_found'" class="text-center space-y-4 py-4">
                 <h3 class="text-lg font-semibold">{{ $t('Sorry') }}</h3>
-                <p class="text-sm text-slate-600">{{ $t('This number is not registered in Lumora yet. Add the customer in Lumora, then manage the file from here.') }}</p>
-                <button type="button" class="rounded-full border border-primary text-primary text-sm px-8 py-2" @click="reload">{{ $t('Refresh') }}</button>
+                <p class="text-sm text-slate-600">{{ file.can_create_client ? $t('This number is not registered in Lumora yet.') : $t('This number is not registered in Lumora yet. Add the customer in Lumora, then manage the file from here.') }}</p>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <button type="button" class="rounded-full border border-primary text-primary text-sm px-8 py-2" @click="reload">{{ $t('Refresh') }}</button>
+                    <button v-if="file.can_create_client" type="button" class="rounded-full bg-primary text-white text-sm px-6 py-2" @click="step = 'new_client'">+ {{ $t('Add the customer to Lumora') }}</button>
+                </div>
             </div>
 
             <div v-else-if="file?.state !== 'ok'" class="text-center space-y-4 py-4" role="alert">
@@ -122,11 +145,18 @@ const canRefresh = computed(() => !['unsupported_channel', 'not_connected', 'rec
                 <button v-if="canRefresh" type="button" class="rounded-full border border-primary text-primary text-sm px-8 py-2" @click="reload">{{ $t('Refresh') }}</button>
             </div>
 
+            <LumoraBooking v-else-if="step === 'reschedule' && target" :key="`move-${target.id}`" :base="base" :branch="file.branch" :booking="target"
+                @back="step = 'file'; target = null" @booked="reload" @openAttempt="reload" />
+
+            <LumoraCancel v-else-if="step === 'cancel' && target" :key="`cancel-${target.id}`" :base="base" :branch="file.branch" :booking="target"
+                @back="step = 'file'; target = null" @done="reload" />
+
             <LumoraBooking v-else-if="step === 'book'" :key="`${contact.uuid}-${file.branch.id}`" :base="base" :branch="file.branch"
                 @back="step = 'file'" @booked="reload" @openAttempt="reload" />
 
             <LumoraFile v-else :key="`${contact.uuid}-${file.branch.id}`" :file="file" :base="base"
-                @refresh="reload" @settled="settled" @book="step = 'book'" @branch="(id) => load({ branch: id })" />
+                @refresh="reload" @settled="settled" @book="step = 'book'" @branch="(id) => load({ branch: id })"
+                @reschedule="(booking) => change('reschedule', booking)" @cancel="(booking) => change('cancel', booking)" />
         </div>
     </Modal>
 </template>

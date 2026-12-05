@@ -20,13 +20,15 @@ class LumoraConnection extends Model
 
     protected $casts = [
         'client_secret' => 'encrypted',
+        'webhook_secret' => 'encrypted',
+        'webhook_received_at' => 'datetime',
         'scopes' => 'array',
         'available_branches' => 'array',
         'branches' => 'array',
         'version' => 'integer',
     ];
 
-    protected $hidden = ['client_secret'];
+    protected $hidden = ['client_secret', 'webhook_secret'];
 
     public function hasScopes(array $scopes): bool
     {

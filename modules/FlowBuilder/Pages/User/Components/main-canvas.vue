@@ -14,10 +14,13 @@ import LocationRequestNode from '@modules/FlowBuilder/Pages/User/Components/vue-
 import ActionNode from '@modules/FlowBuilder/Pages/User/Components/vue-flow/nodes/Action-node.vue'
 import { Test_data } from '@/lib/constant'
 import { nextNodeId } from '@modules/FlowBuilder/Pages/User/Components/vue-flow/flowNodes.js'
+import { emptyLumoraConfig } from '@modules/FlowBuilder/Pages/User/Components/vue-flow/lumoraStep.js'
+import { usePage } from '@inertiajs/vue3'
 
 import type { Dimensions, Elements } from '@vue-flow/core'
 
 const props = defineProps(['uuid', 'flow', 'contactGroups', 'contactFields', 'invalidNodeIds'])
+const page = usePage()
 
 // Provide contact groups to child components
 provide('contactGroups', props.contactGroups || [])
@@ -219,6 +222,9 @@ const getDefaultConfig = (actionType: string) => {
 			}
 		case 'assign_agent':
 			return { user_ids: [] }
+		case 'lumora':
+			// فرع واحد في الربط: مختار مسبقاً.
+			return emptyLumoraConfig(page.props.lumora?.branches || [])
 		case 'conditional':
 			return {
 				condition_type: 'message_contains',

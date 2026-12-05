@@ -101,4 +101,10 @@ class LumoraContactGate
     {
         return trim(($this->contact->first_name ?? '') . ' ' . ($this->contact->last_name ?? '')) ?: null;
     }
+
+    /** للكتابة في لامورا باسم هذا الموظف. يُستدعى بعد التأكد من refusal. */
+    public function context(): LumoraBookingContext
+    {
+        return new LumoraBookingContext($this->contact, $this->connection, (string) $this->phone, $this->user->id, LumoraBookingContext::SOURCE_STAFF);
+    }
 }

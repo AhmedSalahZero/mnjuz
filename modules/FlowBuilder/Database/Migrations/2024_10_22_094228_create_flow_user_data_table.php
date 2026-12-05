@@ -14,6 +14,7 @@ class CreateFlowUserDataTable extends Migration
             $table->foreignId('flow_id')->constrained('flows')->onDelete('cascade');
             $table->unsignedBigInteger('current_step');
             $table->unsignedTinyInteger('unmatched_replies')->default(0);
+            $table->json('state')->nullable();
             $table->timestamps();
 
             $table->index('contact_id');

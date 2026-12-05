@@ -96,6 +96,8 @@ class CampaignController extends BaseController
             $data['organizationName'] = (string) \App\Models\Organization::where('id', $organizationId)->value('name');
             // حقول جهة الاتصال المخصّصة في قائمة «ديناميكي» بعد الأساسية.
             $data['contactFieldOptions'] = \App\Services\TemplateDynamicFields::customFields((int) $organizationId);
+            // «عملاء لامورا» يظهر للمنشأة المربوطة وحدها. الأسماء تُجلب عند اختياره.
+            $data['lumoraAudience'] = \App\Services\Lumora\LumoraAudience::connection((int) $organizationId) ? ['available' => true] : null;
 
             return Inertia::render('User/Campaign/Create', $data);
         } else {
@@ -118,6 +120,8 @@ class CampaignController extends BaseController
             }
 
             $data['campaign'] = $campaign;
+            // مرشّحات «عملاء لامورا» التي حُسب منها الجمهور، للعرض.
+            $data['lumoraAudience'] = json_decode((string) $campaign->getRawOriginal('metadata'), true)['lumora_audience'] ?? null;
             // معاينة حملة البريد المصمَّمة تعرض {organization_name} باسم المنشأة.
             $data['organizationName'] = (string) \App\Models\Organization::where('id', $organizationId)->value('name');
 
@@ -155,6 +159,26 @@ class CampaignController extends BaseController
 
             return Inertia::render('User/Campaign/View', $data);
         }
+    }
+
+    /** فروع لامورا وأسماء الوسوم والمجموعات والشرائح لمرشّحات الحملة. */
+    public function lumoraOptions()
+    {
+        $connection = \App\Services\Lumora\LumoraAudience::connection((int) session('current_organization'));
+        abort_unless($connection !== null, 404);
+
+        return response()->json(app(\App\Services\Lumora\LumoraAudience::class)->options($connection));
+    }
+
+    /** كم عميلاً يطابق، ومن له جهة اتصال، ومن تُنشأ له. */
+    public function lumoraPreview(Request $request)
+    {
+        $connection = \App\Services\Lumora\LumoraAudience::connection((int) session('current_organization'));
+        abort_unless($connection !== null, 404);
+
+        $filters = \App\Services\Lumora\LumoraAudience::filters($connection, $request->input('lumora_audience'));
+
+        return response()->json(app(\App\Services\Lumora\LumoraAudience::class)->preview($connection, $filters));
     }
 
     public function store(StoreCampaign $request){

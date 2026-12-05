@@ -545,6 +545,33 @@
                   </div>
                 </div>
 
+                <!-- لامورا: حجز وتغيير موعد وإلغاء وعرض الحجوزات. الخادم يُظهرها لمن ربط لامورا. -->
+                <div
+                  v-if="availableActions.includes('lumora')"
+                  class="mb-4 cursor-grab rounded-md bg-white px-4 py-3 border border-gray-200 shadow-sm hover:shadow-md transition-shadow"
+                  :draggable="true"
+                  @dragstart="handleOnDragStart($event, 'action-lumora')"
+                >
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-x-2 text-sm">
+                      <span>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <rect x="3" y="4" width="18" height="18" rx="2"/>
+                          <path d="M16 2v4M8 2v4M3 10h18"/>
+                          <path d="m9 16 2 2 4-4"/>
+                        </svg>
+                      </span>
+                      {{ $t('Lumora bookings') }}
+                    </div>
+                    <span>
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M5 12h14"/>
+                        <path d="M12 5v14"/>
+                      </svg>
+                    </span>
+                  </div>
+                </div>
+
                 <!-- AI Response action temporarily disabled-->
                 <div
                   v-if="availableActions.includes('ai_response')"

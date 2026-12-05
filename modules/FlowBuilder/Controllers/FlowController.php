@@ -89,6 +89,19 @@ class FlowController extends BaseController
             }
         }
 
+        // خطوة لامورا: لمن فعّل الإضافة وربط المنشأة. التشغيل يفحص ذلك ثانية.
+        $lumora = \App\Services\Lumora\LumoraAudience::connection((int) $organizationId);
+        if ($lumora === null) {
+            $availableActions = array_values(array_diff($availableActions, ['lumora']));
+        }
+        $data['lumora'] = $lumora ? [
+            'branches' => array_map(fn ($b) => ['id' => (string) $b['id'], 'name' => (string) ($b['name'] ?? '')], $lumora->branches ?? []),
+            // ما ينقص الربط من صلاحيات لكل نوع: المحرّر ينبّه التاجر.
+            'missing' => collect(\App\Services\Lumora\LumoraFlowAction::MODES)
+                ->mapWithKeys(fn ($mode) => [$mode => !$lumora->hasScopes(\App\Services\Lumora\LumoraFlowAction::scopesFor($mode))])
+                ->filter()->keys()->values()->all(),
+        ] : null;
+
         $data['contactGroups'] = $contactGroups;
         $data['contactFields'] = $contactFields;
         $data['availableActions'] = $availableActions;
@@ -117,6 +130,38 @@ class FlowController extends BaseController
         $data['ticketingActive'] = (bool) \App\Models\Organization::find($organizationId)?->getTicketingActive();
 
         return Inertia::render('FlowBuilder::User/View', $data);
+    }
+
+    /** خدمات فرع لامورا لخطوة الحجز، وهل فيه حقول إلزامية لا يسألها الـ flow. */
+    public function lumoraServices(Request $request)
+    {
+        $organizationId = (int) session()->get('current_organization');
+        $connection = \App\Services\Lumora\LumoraAudience::connection($organizationId);
+        abort_if($connection === null, 404);
+
+        $branchId = (string) $request->query('branch_id', '');
+        if ($connection->branch($branchId) === null) {
+            return response()->json(['message' => __('Choose the Lumora branch.')], 422);
+        }
+
+        $context = new \App\Services\Lumora\LumoraBookingContext(
+            new \App\Models\Contact(['organization_id' => $organizationId]),
+            $connection,
+            '',
+            null,
+            \App\Services\Lumora\LumoraBookingContext::SOURCE_ONLINE
+        );
+
+        try {
+            $options = (new \App\Services\Lumora\LumoraBooking($context))->options($branchId);
+        } catch (\App\Services\Lumora\LumoraException $e) {
+            return response()->json(['message' => __('Lumora is not available now. Try again later.')], 503);
+        }
+
+        return response()->json([
+            'services' => array_map(fn ($s) => ['id' => (string) $s['id'], 'name' => (string) $s['name']], $options['services']),
+            'required_fields' => $options['fields'] !== [] || $options['blocked'],
+        ]);
     }
 
     /**

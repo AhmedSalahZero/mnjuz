@@ -19,6 +19,7 @@ import WebhookNode from './actions/Webhook-node.vue'
 import AIResponseNode from './actions/AIResponse-node.vue'
 import ConditionalNode from './actions/Conditional-node.vue'
 import AssignAgentNode from './actions/AssignAgent-node.vue'
+import LumoraNode from './actions/Lumora-node.vue'
 
 const props = defineProps({
   id: String,
@@ -54,6 +55,8 @@ const actionComponent = computed(() => {
       return ConditionalNode
     case 'assign_agent':
       return AssignAgentNode
+    case 'lumora':
+      return LumoraNode
     default:
       return AddToGroupNode // Default fallback
   }

@@ -3,6 +3,7 @@
 namespace App\Services\Lumora;
 
 use App\Models\LumoraConnection;
+use App\Jobs\SyncLumoraConnection;
 use App\Services\ActivityLogger;
 use Illuminate\Validation\ValidationException;
 
@@ -45,7 +46,13 @@ class LumoraConnector
             throw ValidationException::withMessages(['client_id' => __('The Lumora app has no branches.')]);
         }
 
-        $kept = array_column($existing?->branches ?? [], 'id');
+        // تطبيق آخر (أو حساب آخر): ما نسخناه وما ينتظر الإرسال كان للقديم.
+        $otherApp = $existing !== null && $existing->app_id !== (string) $app['app_id'];
+        if ($otherApp) {
+            LumoraMirror::forget($existing);
+        }
+
+        $kept = $otherApp ? [] : array_column($existing?->branches ?? [], 'id');
         $selected = array_values(array_filter($branches, fn ($branch) => in_array($branch['id'], $kept, true)));
 
         $connection = LumoraConnection::updateOrCreate(['organization_id' => $organizationId], [
@@ -60,8 +67,15 @@ class LumoraConnector
             'last_error_code' => null,
             'version' => ($existing?->version ?? 0) + 1,
             'connected_by' => $userId,
-        ]);
+        ] + ($otherApp || ($existing !== null && $existing->client_id !== $clientId) ? ['webhook_secret' => null] : []));
 
+        // التطبيق نفسه لم يعد يعطي فرعاً كان مختاراً: يُعامل كفرع أزاله التاجر.
+        $dropped = array_values(array_diff($kept, array_column($connection->branches, 'id')));
+        if ($dropped !== []) {
+            LumoraMirror::forget($connection, $dropped);
+        }
+
+        SyncLumoraConnection::dispatch($connection->id)->onQueue('default')->afterCommit();
         ActivityLogger::log(ActivityLogger::LUMORA_CONNECTED, $connection->app_name, 'lumora', $connection->id, [], $organizationId);
 
         return $connection;
@@ -76,7 +90,13 @@ class LumoraConnector
             throw ValidationException::withMessages(['branches' => __('Choose from the branches granted to the Lumora app.')]);
         }
 
+        $removed = array_diff(array_column($connection->branches, 'id'), $ids);
         $connection->update(['branches' => $selected, 'version' => $connection->version + 1]);
+
+        if ($removed !== []) {
+            LumoraMirror::forget($connection, array_values($removed));
+        }
+        SyncLumoraConnection::dispatch($connection->id)->onQueue('default')->afterCommit();
     }
 
     public function disconnect(int $organizationId): void

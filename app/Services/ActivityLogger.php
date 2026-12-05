@@ -75,6 +75,9 @@ class ActivityLogger
     public const LUMORA_DISCONNECTED = 'lumora_disconnected';
     public const LUMORA_FILE_OPENED = 'lumora_file_opened';
     public const LUMORA_BOOKING_CREATED = 'lumora_booking_created';
+    public const LUMORA_BOOKING_RESCHEDULED = 'lumora_booking_rescheduled';
+    public const LUMORA_BOOKING_CANCELLED = 'lumora_booking_cancelled';
+    public const LUMORA_CLIENT_CREATED = 'lumora_client_created';
 
     /** أيام الاحتفاظ قبل الحذف — تُعرض للمستخدم في الصفحة. */
     public const RETENTION_DAYS = 7;
@@ -148,6 +151,9 @@ class ActivityLogger
             self::LUMORA_DISCONNECTED => 'فصل لامورا',
             self::LUMORA_FILE_OPENED => 'فتح ملف العميل «%s» من لامورا',
             self::LUMORA_BOOKING_CREATED => 'حجز موعداً للعميل «%s» في لامورا',
+            self::LUMORA_BOOKING_RESCHEDULED => 'غيّر موعد حجز للعميل «%s» في لامورا',
+            self::LUMORA_BOOKING_CANCELLED => 'ألغى حجزاً للعميل «%s» في لامورا',
+            self::LUMORA_CLIENT_CREATED => 'أضاف «%s» إلى عملاء لامورا',
 
             self::SETTINGS_UPDATED => 'عدّل إعدادات النشاط التجاري',
             self::CONTACT_GROUP_CREATED => 'أنشأ مجموعة «%s»',
@@ -169,7 +175,8 @@ class ActivityLogger
             'account' => [self::LOGIN, self::LOGOUT, self::ORGANIZATION_SWITCHED],
             'contacts' => [self::CONTACT_CREATED, self::CONTACT_UPDATED, self::CONTACT_DELETED,
                 self::CONTACT_BLOCKED, self::CONTACT_UNBLOCKED, self::CONTACT_IMPORTED,
-                self::LUMORA_FILE_OPENED, self::LUMORA_BOOKING_CREATED],
+                self::LUMORA_FILE_OPENED, self::LUMORA_BOOKING_CREATED, self::LUMORA_BOOKING_RESCHEDULED,
+                self::LUMORA_BOOKING_CANCELLED, self::LUMORA_CLIENT_CREATED],
             'chats' => [self::MESSAGE_SENT, self::TEMPLATE_SENT, self::MEDIA_SENT, self::CHAT_DELETED,
                 self::CHAT_IMPORT_STARTED, self::CHAT_IMPORT_COMPLETED, self::CHAT_IMPORT_FAILED, self::CHAT_IMPORT_ROLLED_BACK],
             'tickets' => [self::TICKET_ASSIGNED, self::TICKET_CLOSED, self::TICKET_REOPENED],

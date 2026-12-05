@@ -4,18 +4,22 @@
  *
  * form_key واحد لكل محاولة: الضغطة الثانية، أو الإعادة بعد انقطاع، تُرجع نتيجة
  * الأولى ولا تحجز مرّتين.
+ *
+ * مع booking: تغيير موعد حجز قائم. خدماته ثابتة، ولا حقول ولا ملاحظات.
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
-import { bookingError, bookingMessages, bookingState, branchTime, employeesFor, needsNewKey, plainDay, readError, readState, shiftDay } from '@/Composables/lumora'
+import { bookingError, bookingMessages, bookingState, branchTime, changeMessages, employeesFor, needsNewKey, plainDay, readError, readState, shiftDay } from '@/Composables/lumora'
 import { newRequestKey } from '@/Composables/platformAnnouncements'
 
 const props = defineProps({
     base: { type: String, required: true },
     branch: { type: Object, required: true },
+    booking: { type: Object, default: null },
 })
 const emit = defineEmits(['back', 'booked', 'openAttempt'])
+const moving = computed(() => Boolean(props.booking))
 const { t, locale } = useI18n()
 
 let alive = true
@@ -23,7 +27,7 @@ onBeforeUnmount(() => { alive = false })
 
 const options = ref(null)
 const optionsState = ref('loading')
-const chosen = ref([])
+const chosen = ref(props.booking ? [...props.booking.service_ids] : [])
 const employee = ref('')
 const days = ref([])
 const daysState = ref('')
@@ -55,6 +59,7 @@ const loadOptions = async () => {
     if (!alive) return
     optionsState.value = answer.state
     options.value = answer.state === 'ok' ? answer : null
+    if (moving.value && options.value) loadDays()
 }
 onMounted(loadOptions)
 
@@ -112,11 +117,46 @@ const previousWeek = () => loadDays(shiftDay(days.value[0].date, -7) < firstDay.
 const nextWeek = () => loadDays(shiftDay(days.value[0].date, 7))
 
 const fieldMissing = (field) => field.type !== 'checkbox' && !String(fields[field.id] ?? '').trim()
-const ready = computed(() => Boolean(slot.value) && options.value && !options.value.blocked && !options.value.fields.some(fieldMissing))
+const ready = computed(() => Boolean(slot.value) && options.value && (moving.value || (!options.value.blocked && !options.value.fields.some(fieldMissing))))
+// خدمة الحجز لم تعد تُحجز في الفرع (أُوقفت مثلاً): يُغيَّر من لامورا.
+const cannotMove = computed(() => moving.value && options.value && picked.value.length !== props.booking.service_ids.length)
 const inputType = { text: 'text', url: 'url', email: 'email', phone: 'tel', date: 'date', time: 'time', datetime: 'datetime-local' }
 const fieldValue = (field) => (field.type === 'checkbox' ? Boolean(fields[field.id]) : field.type === 'datetime' ? String(fields[field.id] ?? '').replace('T', ' ') : fields[field.id])
 
+const move = async () => {
+    if (sending.value) return
+    sending.value = true
+    errors.value = {}
+    result.value = null
+
+    let answer
+    try {
+        answer = bookingState((await axios.post(`${props.base}/bookings/${props.booking.id}/reschedule`, {
+            branch: props.branch.id,
+            start_at: slot.value.start_at,
+            ...(employee.value ? { employee: employee.value } : {}),
+        })).data)
+    } catch (error) {
+        answer = bookingError(error)
+    }
+    if (!alive) return
+    sending.value = false
+
+    if (answer.state === 'invalid') {
+        errors.value = answer.errors
+        review.value = false
+
+        return
+    }
+    result.value = answer
+    if (answer.state === 'slot_taken') {
+        review.value = false
+        loadTimes(day.value)
+    }
+}
+
 const send = async (confirmOverlap = false) => {
+    if (moving.value) return move()
     if (sending.value) return
     sending.value = true
     errors.value = {}
@@ -158,9 +198,9 @@ const edit = () => {
     result.value = null
 }
 // النتيجة غير معروفة: لا رجوع إلى النموذج، بل إلى الملف حيث تظهر المحاولة.
-const locked = computed(() => ['unknown', 'sending', 'attempt_open'].includes(result.value?.state))
+const locked = computed(() => ['unknown', 'sending', 'attempt_open', 'changed', 'booking_not_found', 'not_changeable'].includes(result.value?.state))
 
-const text = (state) => t(bookingMessages[state] ?? 'Lumora is not available now. Try again later.')
+const text = (state) => t((moving.value ? changeMessages[state] : null) ?? bookingMessages[state] ?? 'Lumora is not available now. Try again later.')
 const refusal = computed(() => text(result.value?.state))
 const errorList = computed(() => Object.values(errors.value).flat())
 const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
@@ -169,8 +209,8 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
 <template>
     <div class="space-y-4 text-sm">
         <div class="flex items-center justify-between">
-            <h3 class="text-base font-semibold">{{ $t('New appointment') }} <span v-if="branch.name" class="text-slate-500 font-normal">({{ branch.name }})</span></h3>
-            <button v-if="!sending && !locked && result?.state !== 'booked'" type="button" class="text-slate-500 underline" @click="emit('back')">{{ $t('Back') }}</button>
+            <h3 class="text-base font-semibold">{{ moving ? $t('Change the appointment') : $t('New appointment') }} <span v-if="branch.name" class="text-slate-500 font-normal">({{ branch.name }})</span></h3>
+            <button v-if="!sending && !locked && !['booked', 'rescheduled'].includes(result?.state)" type="button" class="text-slate-500 underline" @click="emit('back')">{{ $t('Back') }}</button>
         </div>
 
         <!-- تمّ -->
@@ -180,6 +220,14 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
             <p>{{ branchTime(result.booking.start_at, branch.timezone, locale) }}</p>
             <p>{{ $t('Status') }}: {{ statuses[result.booking.status] ? $t(statuses[result.booking.status]) : result.booking.status }}</p>
             <p v-if="result.booking.total !== null">{{ $t('Total') }}: <span dir="ltr">{{ result.booking.total }}</span></p>
+            <button type="button" class="rounded-full bg-primary text-white px-8 py-2" @click="emit('booked')">{{ $t('Back to the customer file') }}</button>
+        </div>
+
+        <!-- تغيّر الموعد -->
+        <div v-else-if="result?.state === 'rescheduled'" class="text-center space-y-3 py-6" role="status">
+            <p class="text-green-700 font-semibold">{{ $t('The appointment was changed.') }}</p>
+            <p>{{ $t('Booking number') }}: <span dir="ltr">{{ result.booking.reference }}</span></p>
+            <p>{{ branchTime(result.booking.start_at, branch.timezone, locale) }}</p>
             <button type="button" class="rounded-full bg-primary text-white px-8 py-2" @click="emit('booked')">{{ $t('Back to the customer file') }}</button>
         </div>
 
@@ -194,11 +242,18 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
             <p>{{ text(optionsState) }}</p>
             <button type="button" class="text-primary underline" @click="loadOptions">{{ $t('Try again') }}</button>
         </div>
-        <p v-else-if="options.blocked" class="py-6 text-center" role="alert">{{ text('fields_blocked') }}</p>
+        <p v-else-if="cannotMove" class="py-6 text-center" role="alert">{{ $t('This booking has a service that cannot be booked here now. Change it from Lumora.') }}</p>
+        <p v-else-if="!moving && options.blocked" class="py-6 text-center" role="alert">{{ text('fields_blocked') }}</p>
 
         <!-- المراجعة -->
         <div v-else-if="review" class="space-y-4">
-            <dl class="rounded-lg bg-slate-50 p-4 space-y-2">
+            <dl v-if="moving" class="rounded-lg bg-slate-50 p-4 space-y-2">
+                <div class="flex gap-2"><dt class="font-medium">{{ $t('Services') }}:</dt><dd>{{ booking.services.join('، ') }}</dd></div>
+                <div class="flex gap-2"><dt class="font-medium">{{ $t('Employee') }}:</dt><dd>{{ employee ? employeeName : $t('Same employee, or another if busy') }}</dd></div>
+                <div class="flex gap-2"><dt class="font-medium">{{ $t('From') }}:</dt><dd>{{ branchTime(booking.start_at, branch.timezone, locale, { dateStyle: 'full', timeStyle: 'short' }) }}</dd></div>
+                <div class="flex gap-2"><dt class="font-medium">{{ $t('To') }}:</dt><dd>{{ branchTime(slot.start_at, branch.timezone, locale, { dateStyle: 'full', timeStyle: 'short' }) }}</dd></div>
+            </dl>
+            <dl v-else class="rounded-lg bg-slate-50 p-4 space-y-2">
                 <div class="flex gap-2"><dt class="font-medium">{{ $t('Services') }}:</dt><dd>{{ picked.map((s) => s.name).join('، ') }}</dd></div>
                 <div class="flex gap-2"><dt class="font-medium">{{ $t('Employee') }}:</dt><dd>{{ employeeName }}</dd></div>
                 <div class="flex gap-2"><dt class="font-medium">{{ $t('Date') }}:</dt><dd>{{ branchTime(slot.start_at, branch.timezone, locale, { dateStyle: 'full', timeStyle: 'short' }) }}</dd></div>
@@ -214,7 +269,7 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
             <div class="flex gap-2 justify-center">
                 <button type="button" :disabled="sending" class="rounded-full border px-6 py-2 disabled:opacity-50" @click="edit">{{ $t('Edit') }}</button>
                 <button v-if="result?.state !== 'overlap'" type="button" :disabled="sending" class="rounded-full bg-primary text-white px-8 py-2 disabled:opacity-50" @click="send()">
-                    {{ sending ? $t('Sending…') : $t('Confirm booking') }}
+                    {{ sending ? $t('Sending…') : moving ? $t('Confirm the change') : $t('Confirm booking') }}
                 </button>
             </div>
         </div>
@@ -225,7 +280,8 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
             <ul v-if="errorList.length" class="text-red-600 list-disc ps-5" role="alert"><li v-for="error in errorList" :key="error">{{ error }}</li></ul>
             <p v-if="options.incomplete" class="text-amber-700">{{ $t('The list is too long and some items are not shown.') }}</p>
 
-            <fieldset>
+            <p v-if="moving" class="rounded-lg bg-slate-50 p-3">{{ $t('Current appointment') }}: {{ booking.services.join('، ') }} ، {{ branchTime(booking.start_at, branch.timezone, locale) }}</p>
+            <fieldset v-else>
                 <legend class="font-medium mb-2">{{ $t('Choose the services') }}</legend>
                 <p v-if="options.services.length === 0" class="text-slate-500">{{ $t('This branch has no services to book.') }}</p>
                 <div class="max-h-44 overflow-y-auto rounded-lg border divide-y">
@@ -243,7 +299,7 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
                 <label v-else class="block">
                     <span class="font-medium block mb-2">{{ $t('Choose the employee') }}</span>
                     <select v-model="employee" class="w-full rounded-lg border px-3 py-2">
-                        <option value="">{{ $t('Any available employee') }}</option>
+                        <option value="">{{ moving ? $t('Same employee, or another if busy') : $t('Any available employee') }}</option>
                         <option v-for="person in able" :key="person.id" :value="person.id">{{ person.name }}</option>
                     </select>
                 </label>
@@ -281,7 +337,7 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
                 </div>
             </div>
 
-            <template v-if="slot">
+            <template v-if="slot && !moving">
                 <label v-for="field in options.fields" :key="field.id" class="block">
                     <span class="block mb-1">{{ field.name }} <span class="text-red-600" aria-hidden="true">*</span></span>
                     <textarea v-if="field.type === 'textarea'" v-model="fields[field.id]" rows="2" class="w-full rounded-lg border px-3 py-2"></textarea>
@@ -298,7 +354,7 @@ const statuses = { pending: 'Booking pending', confirmed: 'Confirmed' }
                 </label>
             </template>
 
-            <button type="button" :disabled="!ready" class="block mx-auto w-full md:w-1/2 rounded-full bg-primary text-white py-2 disabled:opacity-40" @click="review = true; result = null">{{ $t('Review the booking') }}</button>
+            <button type="button" :disabled="!ready" class="block mx-auto w-full md:w-1/2 rounded-full bg-primary text-white py-2 disabled:opacity-40" @click="review = true; result = null">{{ moving ? $t('Review the change') : $t('Review the booking') }}</button>
         </template>
     </div>
 </template>

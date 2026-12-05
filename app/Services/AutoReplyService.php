@@ -276,7 +276,7 @@ class AutoReplyService
             $payload = $metadata['button']['payload'] ?? '';
 
             // payload زرّ «طلب الموقع» رمزٌ داخلي لا كلام عميل.
-            return TemplateLocationButton::isReservedPayload($payload) ? '' : $payload;
+            return TemplateLocationButton::isReservedPayload($payload) || \App\Services\Lumora\LumoraTemplateButton::isReservedPayload($payload) ? '' : $payload;
         }
 
         if ($type === 'interactive') {

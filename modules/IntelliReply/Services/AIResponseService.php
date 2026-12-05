@@ -781,6 +781,7 @@ EOT;
                 return [
                     'type' => 'text',
                     'message' => \App\Services\LocationRequest\TemplateLocationButton::isReservedPayload($payload)
+                        || \App\Services\Lumora\LumoraTemplateButton::isReservedPayload($payload)
                         ? ($metadata['button']['text'] ?? null)
                         : $payload
                 ];

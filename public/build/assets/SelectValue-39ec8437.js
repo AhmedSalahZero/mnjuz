@@ -1,0 +1,1 @@
+import{M as s}from"./index-c2e4f404.js";import{I as r,f as t,g as l,ae as n,af as p,u as c,o as f,G as u}from"./app-8f9134ce.js";const _=r({__name:"SelectValue",props:{placeholder:{},asChild:{type:Boolean},as:{}},setup(e){const a=e;return(o,d)=>(f(),t(c(s),n(p(a)),{default:l(()=>[u(o.$slots,"default")]),_:3},16))}});export{_ as default};

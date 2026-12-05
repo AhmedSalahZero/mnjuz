@@ -53,6 +53,8 @@ class RouteServiceProvider extends ServiceProvider
         $visitor = static fn (Request $request): string => hash('sha256', (string) $request->headers->get('X-Webchat-Token', $request->ip()));
         $widget = static fn (Request $request): string => (string) $request->route('key');
 
+        // أحداث لامورا لربط واحد: لامورا تعيد ما يُرد بـ 429.
+        RateLimiter::for('lumora-webhook', fn (Request $request) => Limit::perMinute(600)->by('lumora-webhook:' . $request->route('uuid')));
         RateLimiter::for('webchat-config', fn (Request $request) => Limit::perMinute(60)->by('wcc:' . $request->ip()));
 
         RateLimiter::for('webchat-session', fn (Request $request) => [

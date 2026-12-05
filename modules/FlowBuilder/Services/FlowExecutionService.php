@@ -136,6 +136,30 @@ class FlowExecutionService
         return $flow ? $this->startFlow($chat, $isNewContact, $flow->id, $message) : false;
     }
 
+    /**
+     * ضغطة زر قالب أرسلته قاعدة لامورا: تبدأ المسار الذي اختارته القاعدة،
+     * قبل الترحيب وفوق أي جلسة مفتوحة. العميل أجاب عن رسالة التاجر.
+     */
+    public function startFlowFromButton($chat, int $flowId, string $label): bool
+    {
+        if (!CustomHelper::isModuleEnabled('Flow builder', $chat->organization_id)) {
+            return false;
+        }
+
+        $flow = Flow::where('organization_id', $chat->organization_id)
+            ->where('status', 'active')
+            ->forChannel($chat->channel ?? null)
+            ->whereKey($flowId)
+            ->first();
+        if ($flow === null) {
+            return false;
+        }
+
+        $this->buttonLabel = $this->templateButtonLabel($chat);
+
+        return $this->startFlow($chat, false, $flow->id, $label);
+    }
+
     private function startFlow($chat, $isNewContact, $flowId, string $message): bool
     {
         FlowUserData::where('contact_id', $chat->contact_id)->delete();
@@ -462,7 +486,7 @@ class FlowExecutionService
      * @return bool|string true/'validation_failed'/'delayed' إن تولّى الـ flow
      *                     الرسالة، وfalse إن لم يفعل شيئاً.
      */
-    public function processFlow($chat, $isNewContact, $flowData, $contactId, $message, bool $resumingDelay = false){
+    public function processFlow($chat, $isNewContact, $flowData, $contactId, $message, bool $resumingDelay = false, ?string $startBranch = null){
         $flow = Flow::find($flowData->flow_id);
 
         if (!$flow || empty($flow->metadata)) {
@@ -487,6 +511,28 @@ class FlowExecutionService
             return false;
         }
 
+        $this->lumoraValues = (array) ($flowData->state['result'] ?? []);
+        $branch = $startBranch; // المخرج الذي اختارته خطوة تحويل أو لامورا للتوّ
+        $handled = $startBranch !== null; // نُفّذ إجراءٌ في هذه الجولة
+
+        // العميل يجيب سؤالاً من خطوة لامورا: الرد لها لا للحواف. تخرج منها
+        // بمخرجيها وحدهما (تمّ / تعذّر).
+        $lumoraNode = $this->findNodeById($metadata, $flowData->current_step);
+        if ($startBranch === null && $this->isLumoraNode($lumoraNode) && !empty($flowData->state['phase'])) {
+            $result = $this->lumoraReply($lumoraNode, $chat, $contact, $contactId, $message);
+            if ($result === false || $result === true) {
+                return $result;
+            }
+
+            $flowData = FlowUserData::where('contact_id', $contactId)->first();
+            if (!$flowData) {
+                return true;
+            }
+            $this->lumoraValues = (array) ($flowData->state['result'] ?? []);
+            $branch = $result;
+            $handled = true;
+        }
+
         // خطوة «طلب الموقع»: على واتساب جوابها موقعٌ يشاركه العميل لا نصّ،
         // والموقع لا يُجيب غيرها (لا يُعيد سؤال أزرار ولا يمضي بعد نصّ).
         // وفي القنوات التي لا زرّ موقع فيها يمضي المسار مع أيّ ردّ (null).
@@ -505,8 +551,6 @@ class FlowExecutionService
         $iteration = 0;
         $jumpedBack = false; // Track if we already attempted a backward jump (prevent re-looping)
         $startStep = (string) $flowData->current_step;
-        $handled = false; // نُفّذ إجراءٌ في هذه الجولة
-        $branch = null; // المخرج الذي اختارته خطوة تحويل للتوّ
 
         while ($iteration < $maxIterations) {
             $iteration++;
@@ -573,7 +617,13 @@ class FlowExecutionService
                     if (!$flowData) {
                         return $handled;
                     }
+                    $this->lumoraValues = (array) ($flowData->state['result'] ?? []);
                     continue;
+                }
+
+                // خطوة لامورا سألت العميل: تنتظر ردّه على الخطوة نفسها.
+                if ($result === \App\Services\Lumora\LumoraFlowAction::WAITING) {
+                    return true;
                 }
 
                 if ($result === false) {
@@ -926,9 +976,41 @@ class FlowExecutionService
             return ['branch' => \App\Services\Chat\ConversationHandoff::UNAVAILABLE];
         }
 
+        // خطوة لامورا معطّلة: «تعذّر»، وله ردّه هناك.
+        if ($actionType === 'lumora' && !$isActive) {
+            $this->proceedToNextStep($flowData, $contactId, $metadataArray['id'] ?? null);
+            return ['branch' => \App\Services\Lumora\LumoraFlowAction::FAILED];
+        }
+
         if (!$actionType || !$isActive) {
             $this->proceedToNextStep($flowData, $contactId, $metadataArray['id'] ?? null);
             return true;
+        }
+
+        // خطوة لامورا: العميل يقف عليها ما دامت تسأله.
+        if ($actionType === 'lumora') {
+            $result = $this->withLumoraLock($contactId, function () use ($contactId, $metadataArray, $contact) {
+                $session = FlowUserData::where('contact_id', $contactId)->first();
+                if (!$session) {
+                    return false;
+                }
+
+                // الخطوة والمرحلة «تبدأ» معاً تحت القفل: رسالة تصل قبل أول سؤال
+                // تنتظر القفل، ولا تُقرأ رداً على الخطوة السابقة فتُنهي المسار.
+                // ورقم آخر سؤال يبقى، فضغطة على سؤال قديم لا تُقرأ.
+                $state = ['phase' => \App\Services\Lumora\LumoraFlowAction::STARTING, 'step' => (int) ($session->state['step'] ?? 0)];
+                FlowUserData::whereKey($session->id)->update(['current_step' => $metadataArray['id'], 'unmatched_replies' => 0, 'state' => json_encode($state)]);
+                $session->current_step = $metadataArray['id'];
+                $session->state = $state;
+
+                return $this->lumoraAction($metadataArray, $contact, $session)->start();
+            });
+
+            if ($result === false) {
+                return false;
+            }
+
+            return $result === \App\Services\Lumora\LumoraFlowAction::WAITING ? $result : ['branch' => $result];
         }
 
         // Normalize action type: convert hyphens to underscores
@@ -1335,7 +1417,8 @@ class FlowExecutionService
 
         // جلسة واقفة على خطوة تحويل (تعذّر إرسال ما بعدها): ردّ العميل التالي
         // لا يختار أحد مخرجيها — مخرجاها يُختاران بالحضور لحظة التحويل وحدها.
-        if ($this->isAssignAgentNode($matchingEdges[0]['sourceNode'] ?? null)) {
+        if ($this->isAssignAgentNode($matchingEdges[0]['sourceNode'] ?? null)
+            || $this->isLumoraNode($matchingEdges[0]['sourceNode'] ?? null)) {
             return [];
         }
 
@@ -1576,6 +1659,167 @@ class FlowExecutionService
     {
         $message = str_replace('{phone_number}', '{phone}', (string) $message);
 
+        // نتيجة خطوة لامورا قبلها. بلا خطوة لامورا: فارغة، لا الرمز نفسه.
+        foreach (['reference', 'date', 'time', 'service'] as $key) {
+            $message = str_replace('{lumora_' . $key . '}', (string) ($this->lumoraValues[$key] ?? ''), $message);
+        }
+
         return ContactPlaceholderService::replace((int) $this->organizationId, (string) $contactUuid, $message);
+    }
+
+    // ───────────────────── خطوة لامورا ─────────────────────
+
+    /** @var array<string, string> نتيجة آخر خطوة لامورا في الجلسة، للمتغيّرات. */
+    private array $lumoraValues = [];
+
+    private function isLumoraNode($node): bool
+    {
+        return is_array($node) && ($node['type'] ?? null) === 'action'
+            && str_replace('-', '_', (string) ($node['data']['actionType'] ?? '')) === 'lumora';
+    }
+
+    private function lumoraAction(array $node, $contact, FlowUserData $session): \App\Services\Lumora\LumoraFlowAction
+    {
+        return new \App\Services\Lumora\LumoraFlowAction(
+            $contact,
+            $session,
+            (string) $node['id'],
+            (array) ($node['data']['config'] ?? []),
+            fn (string $type, string $body, array $buttons = [], ?string $label = null) => $this->sendLumoraMessage($contact, $type, $body, $buttons, $label),
+        );
+    }
+
+    /**
+     * رد العميل على سؤال خطوة لامورا.
+     *
+     * @return bool|string true = أُجيب وتنتظر، false = ليس لها (كلمة مسار آخر)، أو المخرج.
+     */
+    private function lumoraReply(array $node, $chat, $contact, $contactId, string $message): bool|string
+    {
+        $Action = \App\Services\Lumora\LumoraFlowAction::class;
+
+        $result = $this->withLumoraLock($contactId, function () use ($node, $chat, $contact, $contactId, $message, $Action) {
+            // ما كتبته الرسالة السابقة قبل أن نأخذ القفل.
+            $session = FlowUserData::where('contact_id', $contactId)->first();
+            if (!$session || (string) $session->current_step !== (string) $node['id'] || empty($session->state['phase'])) {
+                return $Action::WAITING;
+            }
+
+            $action = $this->lumoraAction($node, $contact, $session);
+            $result = $action->reply($message, $this->replyId($chat));
+            if ($result !== $Action::UNMATCHED) {
+                return $result;
+            }
+
+            // كلمة تبدأ مساراً آخر تسبق إعادة السؤال، كما في الأزرار.
+            if ($this->findFlowByKeyword($message, (int) $contact->organization_id, $contact->channel ?? null)) {
+                return false;
+            }
+
+            return $action->unmatched();
+        });
+
+        return $result === $Action::WAITING ? true : $result;
+    }
+
+    /**
+     * ضغطتان في اللحظة نفسها: الثانية لا تُقرأ والأولى لم تحفظ بعد.
+     * الرسالة التي لا تأخذ القفل تُترك.
+     */
+    private function withLumoraLock($contactId, callable $work)
+    {
+        // الطابور المتزامن ينفّذ مهمة الكتابة داخل القفل نفسه، وقد تصل إلى
+        // خطوة لامورا أخرى: القفل لنا، فلا ننتظره.
+        if (isset(self::$lumoraLocks[$contactId])) {
+            return $work();
+        }
+
+        $lock = \Illuminate\Support\Facades\Cache::lock("lumora_flow_{$contactId}", 60);
+        if (!$lock->get()) {
+            return \App\Services\Lumora\LumoraFlowAction::WAITING;
+        }
+
+        self::$lumoraLocks[$contactId] = true;
+        try {
+            return $work();
+        } finally {
+            unset(self::$lumoraLocks[$contactId]);
+            $lock->release();
+        }
+    }
+
+    /** @var array<int, bool> */
+    private static array $lumoraLocks = [];
+
+    /** معرّف الزر أو الصف الذي ضغطه العميل. */
+    private function replyId($chat): ?string
+    {
+        $metadata = is_object($chat) ? ($chat->metadata ?? null) : null;
+        $decoded = is_string($metadata) ? json_decode($metadata, true) : (is_array($metadata) ? $metadata : null);
+        $interactive = is_array($decoded) ? ($decoded['interactive'] ?? null) : null;
+        $id = $interactive['button_reply']['id'] ?? $interactive['list_reply']['id'] ?? null;
+
+        return is_string($id) ? $id : null;
+    }
+
+    /** رسالة من خطوة لامورا، بالناقل نفسه وإعادة المحاولة نفسها. */
+    public function sendLumoraMessage($contact, string $type, string $body, array $buttons = [], ?string $label = null): bool
+    {
+        $sender = $this->senderFor($contact);
+        [$response] = $this->sendWithRetry(
+            fn () => $sender->sendMessage($contact->uuid, $body, 0, $type, $buttons, [], null, $label),
+            ['contact_id' => $contact->id, 'node_type' => 'lumora', 'message_type' => $type]
+        );
+
+        return $response && isset($response->success) && $response->success === true;
+    }
+
+    /** لخطوة لامورا التي ينتظر عليها العميل مخرجٌ موصول لهذه النتيجة؟ */
+    public function hasLumoraExit(FlowUserData $session, string $outcome): bool
+    {
+        if ($outcome === \App\Services\Lumora\LumoraFlowAction::RETIME) {
+            return true;
+        }
+
+        $flow = Flow::find($session->flow_id);
+        $edges = $flow ? (json_decode($flow->metadata, true)['edges'] ?? []) : [];
+
+        return $this->branchTarget($edges, $session->current_step, $outcome) !== [];
+    }
+
+    /**
+     * نتيجة الكتابة في لامورا وصلت والعميل ما زال ينتظرها على الخطوة.
+     *
+     * @param  string  $outcome  done | failed | retime
+     */
+    public function continueAfterLumora(int $contactId, FlowUserData $session, string $outcome, array $values): bool
+    {
+        $flow = Flow::find($session->flow_id);
+        $contact = Contact::find($contactId);
+        $node = $flow ? $this->findNodeById(json_decode($flow->metadata, true) ?: [], $session->current_step) : null;
+        if (!$contact || !$this->isLumoraNode($node)) {
+            FlowUserData::where('contact_id', $contactId)->delete();
+
+            return false;
+        }
+
+        $Action = \App\Services\Lumora\LumoraFlowAction::class;
+        if ($outcome === $Action::RETIME) {
+            $outcome = $this->lumoraAction($node, $contact, $session)->retime();
+            if ($outcome === $Action::WAITING) {
+                return true;
+            }
+        } else {
+            FlowUserData::whereKey($session->id)->update(['state' => json_encode(['result' => $values, 'step' => (int) ($session->state['step'] ?? 0)], JSON_UNESCAPED_UNICODE)]);
+        }
+
+        $session = FlowUserData::where('contact_id', $contactId)->first();
+        if (!$session) {
+            return false;
+        }
+
+        $chat = (object) ['contact_id' => $contactId, 'organization_id' => $this->organizationId];
+
+        return (bool) $this->processFlow($chat, false, $session, $contactId, '', true, $outcome);
     }
 }

@@ -47,7 +47,10 @@ class StoreCampaign extends FormRequest
             'channel' => ['nullable', \Illuminate\Validation\Rule::in(\App\Services\Messaging\CampaignChannels::creatable())],
         ];
 
-        if ($this->targetsSelectedContacts()) {
+        if ($this->targetsLumora()) {
+            // المرشّحات تُفحص بعد القواعد (withValidator) لأنها تحتاج الربط.
+            $rules['lumora_audience'] = ['required'];
+        } elseif ($this->targetsSelectedContacts()) {
             // قاعدة واحدة على القائمة لا contact_uuids.*: قواعد العناصر تتمدّد
             // قاعدةً لكل عنصر، و5000 عنصر كانت تأخذ أكثر من ثانية في التحقّق.
             $rules['contact_uuids'] = ['bail', 'required', 'array', 'max:' . self::maxSelectedContacts(), function (string $attribute, mixed $value, \Closure $fail) {
@@ -241,6 +244,12 @@ class StoreCampaign extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            if ($this->targetsLumora()) {
+                $this->validateLumoraAudience($validator);
+
+                return;
+            }
+
             if ($this->targetsSelectedContacts()) {
                 $this->validateSelectedContacts($validator);
 
@@ -394,6 +403,64 @@ class StoreCampaign extends FormRequest
             'contact_uuids',
             __('None of the selected contacts can receive this campaign') . $this->exclusionReasons($exclusions)
         );
+    }
+
+    /**
+     * «عملاء لامورا» من نموذج الويب: جهات محددة تُحسب من مرشّحات. تطبيق
+     * الجوال لا يرسلها، فلا تُقبل منه.
+     */
+    public function targetsLumora(): bool
+    {
+        return $this->targetsSelectedContacts()
+            && $this->filled('lumora_audience')
+            && !$this instanceof MobileStoreCampaign;
+    }
+
+    private function validateLumoraAudience($validator): void
+    {
+        if ($validator->errors()->has('lumora_audience')) {
+            return;
+        }
+
+        if ($this->campaignChannel() !== \App\Services\Messaging\Channel::WHATSAPP) {
+            $validator->errors()->add('lumora_audience', __('Lumora customers can receive WhatsApp campaigns only.'));
+
+            return;
+        }
+
+        $connection = \App\Services\Lumora\LumoraAudience::connection($this->organizationId());
+        if ($connection === null) {
+            $validator->errors()->add('lumora_audience', __('Lumora customers are not available for this organization.'));
+
+            return;
+        }
+
+        try {
+            $filters = \App\Services\Lumora\LumoraAudience::filters($connection, $this->input('lumora_audience'));
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $validator->errors()->add('lumora_audience', $e->validator->errors()->first('lumora_audience'));
+
+            return;
+        }
+
+        // كـ«جهات محددة»: من يصله فعلاً، وحد الرسائل الشهري، قبل إنشاء أي جهة.
+        $organizationId = $this->organizationId();
+        $channel = \App\Services\Messaging\Channel::WHATSAPP;
+        $plan = app(\App\Services\Lumora\LumoraAudience::class)->plan($connection, $filters);
+        $existing = array_values($plan['existing']);
+        $reach = ($existing === [] ? 0 : CampaignAudienceService::count($organizationId, null, $channel, $existing)) + count($plan['create']);
+
+        if ($reach === 0) {
+            $validator->errors()->add('lumora_audience', match (true) {
+                $plan['matched'] === 0 => __('No Lumora customer matches these filters.'),
+                $plan['over_limit'] > 0 => __('No Lumora customer can receive this campaign: the contacts limit of the plan is full.'),
+                default => __('No Lumora customer can receive this campaign: their contacts were deleted, opted out of marketing, or are on another channel.'),
+            });
+
+            return;
+        }
+
+        $this->validateMonthlyMessages($validator, 'lumora_audience', $organizationId, $channel, fn () => $reach);
     }
 
     /** وضع «جهات اتصال محددة»؟ بلا audience = مجموعة كما كان. */

@@ -17,7 +17,7 @@
                 :connectedChannels="connectedChannels || []" :channelCapabilities="channelCapabilities || {}"
                 :campaignChannels="campaignChannels || []" :channelTemplates="channelTemplates || {}"
                 :organizationName="organizationName || ''" :maxSelectedContacts="maxSelectedContacts || 5000"
-                :contactFieldOptions="contactFieldOptions || []"/>
+                :contactFieldOptions="contactFieldOptions || []" :lumoraAudience="lumoraAudience || null"/>
         </div>
     </AppLayout>
 </template>
@@ -33,5 +33,5 @@
 
 const trans = useTrans();
 
-    const props = defineProps(['templates', 'contactGroups', 'settings', 'connectedChannels', 'channelCapabilities', 'campaignChannels', 'channelTemplates', 'organizationName', 'maxSelectedContacts', 'contactFieldOptions']);
+    const props = defineProps(['templates', 'contactGroups', 'settings', 'connectedChannels', 'channelCapabilities', 'campaignChannels', 'channelTemplates', 'organizationName', 'maxSelectedContacts', 'contactFieldOptions', 'lumoraAudience']);
 </script>

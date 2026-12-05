@@ -3,6 +3,7 @@
 namespace App\Services\Lumora;
 
 use App\Models\LumoraConnection;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -16,12 +17,15 @@ class LumoraCustomerFile
 {
     private const SECONDS = 120;
     private const LIST_SECONDS = 600;
+    /** 4 صفحات × 25: مئة حجز قادم، في ميزانية قراءة واحدة. */
+    private const FUTURE_PAGES = 4;
 
     private LumoraClient $client;
 
-    public function __construct(private LumoraConnection $connection, private string $phone)
+    /** @param  LumoraClient|null  $client  للخلفية (LumoraClient::background)، وإلا عميل المحادثة. */
+    public function __construct(private LumoraConnection $connection, private string $phone, ?LumoraClient $client = null)
     {
-        $this->client = new LumoraClient($connection);
+        $this->client = $client ?? new LumoraClient($connection);
     }
 
     public function client(): LumoraClient
@@ -128,12 +132,42 @@ class LumoraCustomerFile
         ];
     }
 
+    /**
+     * الحجوزات التي لم يأتِ موعدها. لامورا ترتّب الأبعد أولاً، فنقرأ الصفحات
+     * حتى أول حجز فات موعده: عميل له حجوزات متكررة كثيرة لا تضيع أقربها.
+     *
+     * @return list<array>
+     */
+    public function futureBookings(string $branchId, string $customerId): array
+    {
+        $items = [];
+        $cursor = null;
+        for ($page = 0; $page < self::FUTURE_PAGES; $page++) {
+            $read = $this->bookings($branchId, $customerId, $cursor);
+            foreach ($read['items'] as $row) {
+                if (!$row['start_at']) {
+                    continue;
+                }
+                if (!CarbonImmutable::parse($row['start_at'])->isFuture()) {
+                    return $items;
+                }
+                $items[] = $row;
+            }
+            if (!($cursor = $read['next_cursor'])) {
+                break;
+            }
+        }
+
+        return $items;
+    }
+
     public static function booking(array $row): array
     {
         $services = collect($row['services'] ?? []);
 
         return [
             'id' => (string) ($row['id'] ?? ''),
+            'branch_id' => $row['branch_id'] ?? null,
             'reference' => $row['reference'] ?? null,
             'status' => $row['status'] ?? null,
             'start_at' => $row['start_at'] ?? null,
@@ -141,7 +175,11 @@ class LumoraCustomerFile
             'is_stay' => (bool) ($row['is_stay'] ?? false),
             'services' => $services->pluck('service_name')->filter()->values()->all(),
             'employees' => $services->pluck('employee_name')->filter()->unique()->values()->all(),
+            'service_ids' => $services->pluck('service_id')->filter()->unique()->values()->all(),
+            'employee_id' => $services->pluck('employee_id')->filter()->first(),
             'total' => $row['total'] ?? null,
+            'changeable' => LumoraBookingChange::changeable($row),
+            'movable' => LumoraBookingChange::movable($row),
         ];
     }
 
@@ -231,6 +269,7 @@ class LumoraCustomerFile
 
     private function key(string $branchId): string
     {
-        return "lumora_file_{$this->connection->id}_{$this->connection->version}_{$branchId}_" . sha1($this->phone);
+        // file2: ملف خزّنته النسخة السابقة بلا أزرار التغيير لا يُقرأ.
+        return "lumora_file2_{$this->connection->id}_{$this->connection->version}_{$branchId}_" . sha1($this->phone);
     }
 }

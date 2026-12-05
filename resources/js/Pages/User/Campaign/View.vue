@@ -76,6 +76,10 @@
 						<div class="text-sm bg-slate-100 p-3 rounded-lg">
 							<h3>{{ $t('Recipients') }}</h3>
 							<p>{{ recipientsLabel }}</p>
+							<div v-if="lumoraAudience" class="mt-1 text-xs text-slate-500">
+								<p>{{ $t('Lumora customers') }}</p>
+								<p v-for="[key, params] in audienceSummary(lumoraAudience, trans)" :key="key">{{ $t(key, params) }}</p>
+							</div>
 						</div>
 						<div class="text-sm bg-slate-100 p-3 rounded-lg">
 							<h3>{{ $t('Time scheduled') }}</h3>
@@ -109,6 +113,7 @@ import ChannelIcon from '@/Components/ChannelIcon.vue'
 import ChannelMessagePreview from '@/Components/ChannelMessagePreview.vue'
 import { campaignRecipients, campaignTemplateLabel, isWhatsappCampaign, parseMessageDesign, parseMessagePayload, parseTemplateMetadata, tracksDelivery } from '@/Composables/campaignDisplay.js'
 import EmailPreview from '@/Components/EmailBuilder/EmailPreview.vue'
+import { audienceSummary } from '@/Composables/lumoraAudience.js'
 import { substituteVariables } from '@/Composables/carouselTemplate.js'
 import { Link, router } from "@inertiajs/vue3"
 import { computed, ref } from 'vue'
@@ -116,7 +121,7 @@ import { useTrans } from '@/Composables/useTrans'
 
 const trans = useTrans()
 
-const props = defineProps(['campaign', 'rows', 'filters', 'resendableCount', 'showRecipientEmail', 'organizationName'])
+const props = defineProps(['campaign', 'rows', 'filters', 'resendableCount', 'showRecipientEmail', 'organizationName', 'lumoraAudience'])
 
 // حملة بلا قالب واتساب (تيليجرام، البريد) لها رسالة حرّة بدل القالب. كانت
 // الصفحة تمرّر metadata "[]" لمعاينة واتساب فتسقط.
