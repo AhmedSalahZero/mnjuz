@@ -41,6 +41,9 @@ class TemplateHeaderMedia
     /** حالة ردّ Meta على آخر تحميل، أو null إن لم يصل ردّ. */
     private ?int $sourceStatus = null;
 
+    /** حجم ملف القالب بالبايت حين رُفض لأنه فوق الحدّ، وإلا null. */
+    private ?int $tooLargeBytes = null;
+
     public function __construct(
         private CarouselMediaStorer $storer,
         private TemplateSyncService $sync,
@@ -59,6 +62,23 @@ class TemplateHeaderMedia
         }
 
         return "required|{$type}|max:" . self::MAX_KILOBYTES[$format];
+    }
+
+    /** حدّ واتساب لإرسال ملف من هذا النوع، بالكيلوبايت. */
+    public static function maxKilobytes(string $format): int
+    {
+        return self::MAX_KILOBYTES[$format];
+    }
+
+    /**
+     * الحجم بالميجابايت لرسائل التاجر: يُقرَّب لأعلى إلى رقم عشري واحد كي لا
+     * يظهر ملف فوق الحدّ بحجم الحدّ نفسه (5 MB وبايت ⇐ 5.1 لا 5.0).
+     */
+    public static function sizeInMegabytes(int $bytes): string
+    {
+        $tenths = (int) ceil($bytes * 10 / (1024 * 1024));
+
+        return $tenths % 10 === 0 ? (string) intdiv($tenths, 10) : number_format($tenths / 10, 1, '.', '');
     }
 
     /** رابط ملف الترويسة عند Meta، أو null إن لم يكن للقالب ملف يُنسخ. */
@@ -103,6 +123,7 @@ class TemplateHeaderMedia
         }
 
         $this->sourceStatus = null;
+        $this->tooLargeBytes = null;
         $copy = $this->copy($template, $format, $organizationId, $userId);
 
         // رابط انتهى (Meta ردّت بغير 200): تُجدّده Meta، ومحاولة واحدة بعدها.
@@ -113,6 +134,10 @@ class TemplateHeaderMedia
             $copy = ($template->component('HEADER')['format'] ?? null) === $format
                 ? $this->copy($template, $format, $organizationId, $userId)
                 : null;
+        }
+
+        if ($copy === null && $this->tooLargeBytes !== null) {
+            throw $this->sizeRefusal($format, $this->tooLargeBytes);
         }
 
         return $copy ?? throw $this->refusal();
@@ -186,7 +211,10 @@ class TemplateHeaderMedia
             ->withOptions([
                 'sink' => $path,
                 'on_headers' => function ($response) use ($maxBytes) {
-                    if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
+                    $length = (int) $response->getHeaderLine('Content-Length');
+
+                    if ($length > $maxBytes) {
+                        $this->tooLargeBytes = $length;
                         throw new \RuntimeException('Template header media is larger than the upload limit');
                     }
                 },
@@ -196,7 +224,15 @@ class TemplateHeaderMedia
         clearstatcache(true, $path);
         $this->sourceStatus = $response->status();
 
-        if ($response->status() !== 200 || (int) @filesize($path) === 0) {
+        $size = (int) @filesize($path);
+
+        if ($response->status() !== 200 || $size === 0) {
+            return null;
+        }
+
+        if ($size > $maxBytes) {
+            $this->tooLargeBytes = $size;
+
             return null;
         }
 
@@ -206,6 +242,22 @@ class TemplateHeaderMedia
         $valid = Validator::make(['file' => $file], ['file' => self::fileRules($format)])->passes();
 
         return $valid ? $file : null;
+    }
+
+    private function sizeRefusal(string $format, int $bytes): ValidationException
+    {
+        $messages = [
+            'IMAGE' => 'The template image is :size MB. WhatsApp sends images up to :max MB. Upload a smaller image or choose a previously used one.',
+            'VIDEO' => 'The template video is :size MB. WhatsApp sends videos up to :max MB. Upload a smaller video or choose a previously used one.',
+            'DOCUMENT' => 'The template document is :size MB. WhatsApp sends documents up to :max MB. Upload a smaller document or choose a previously used one.',
+        ];
+
+        return ValidationException::withMessages([
+            'header.parameters.0.value' => __($messages[$format], [
+                'size' => self::sizeInMegabytes($bytes),
+                'max' => intdiv(self::MAX_KILOBYTES[$format], 1024),
+            ]),
+        ]);
     }
 
     private function refusal(): ValidationException

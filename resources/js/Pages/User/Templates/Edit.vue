@@ -409,6 +409,13 @@
                   </div>
                 </div>
               </div>
+              <p
+                v-if="headerFileError"
+                class="text-xs text-red-600 mt-2"
+                dir="auto"
+                role="alert">
+                {{ $t(headerFileError.key, headerFileError.params) }}
+              </p>
             </div>
 
             <h2 class="text-slate-600">
@@ -957,7 +964,7 @@
             v-if="error != null"
             class="bg-[#fae6e6] text-[darkred] rounded text-sm p-2 mb-4">
             <div>{{ $t('Error') }}:</div>
-            <div>{{ error }}</div>
+            <div dir="auto">{{ error }}</div>
             <button
               type="button"
               @click="closeModal"
@@ -1017,6 +1024,7 @@ import {
   markLocationButton,
   newLocationButton,
 } from '@/Composables/templateLocationButton.js'
+import { headerFileSizeError } from '@/Composables/templateHeaderLimits.js'
 import { useTrans } from '@/Composables/useTrans'
 import { Link, router } from '@inertiajs/vue3'
 import axios from 'axios'
@@ -1118,6 +1126,9 @@ const categoryOptions = ref([
 
 const previousExamples = ref({})
 
+// ملف أكبر من حدّ واتساب للإرسال: لا يُحفظ في النموذج، وتظهر رسالة الحجم.
+const headerFileError = ref(null)
+
 const changeHeaderType = (value) => {
   const currentType = form.value.header.format
 
@@ -1131,6 +1142,7 @@ const changeHeaderType = (value) => {
   }
 
   form.value.header.format = value
+  headerFileError.value = null
 
   if (previousExamples.value[value] !== undefined) {
     // Restore the example if switching back
@@ -1148,6 +1160,20 @@ const handleNameInput = (event) => {
 
 const handleFileUpload = (event) => {
   const file = event.target.files[0]
+
+  if (!file) return
+
+  const sizeError = headerFileSizeError(file, form.value.header.format)
+  if (sizeError) {
+    // الملف السابق يُزال أيضاً كي لا يبقى ملف مختار مع رسالة «اختر ملفاً أصغر»،
+    // ويُفرَّغ الحقل كي يعمل اختيار الملف نفسه بعد ضغطه.
+    removeFile()
+    event.target.value = ''
+    headerFileError.value = sizeError
+    return
+  }
+  headerFileError.value = null
+
   const reader = new FileReader()
   reader.onload = (e) => {
     imageUrl.value = e.target.result
@@ -1158,6 +1184,7 @@ const handleFileUpload = (event) => {
 
 const removeFile = () => {
   form.value.header.example = ''
+  headerFileError.value = null
 }
 
 const addUnderscore = (event) => {

@@ -25,7 +25,7 @@ trait FakesTemplateMedia
     protected function fakeTemplateCdn(): void
     {
         Http::preventStrayRequests();
-        Http::fake(function ($request) {
+        Http::fake(function ($request, array $options) {
             $url = $request->url();
 
             if (str_contains($url, 'graph.facebook.com')) {
@@ -38,6 +38,18 @@ trait FakesTemplateMedia
 
             $this->downloads[] = $url;
             $file = $this->cdn[basename((string) parse_url($url, PHP_URL_PATH))] ?? [404, ''];
+
+            // Guzzle ينادي on_headers قبل الجسم، وخطؤه يُغلَّف ويوقف الطلب.
+            // الـ fake في Laravel لا يناديه، فننادي هنا كما يفعل MockHandler.
+            if (isset($options['on_headers'])) {
+                $headers = new \GuzzleHttp\Psr7\Response($file[0], $file[2] ?? []);
+
+                try {
+                    $options['on_headers']($headers);
+                } catch (\Throwable $e) {
+                    throw new \GuzzleHttp\Exception\RequestException('An error was encountered during the on_headers event', $request->toPsrRequest(), $headers, $e);
+                }
+            }
 
             return Http::response($file[1], $file[0], $file[2] ?? []);
         });

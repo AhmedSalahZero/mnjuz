@@ -119,6 +119,17 @@ class ChatTemplateMediaTest extends FlowBuilderTestCase
         $this->assertNothingSent();
     }
 
+    public function test_a_large_template_image_says_its_size(): void
+    {
+        $this->cdn['sale.jpg'] = [200, $this->jpg(), ['Content-Length' => (string) (6 * 1024 * 1024)]];
+
+        $this->send($this->imageTemplate())->assertRedirect()->assertSessionHasErrors([
+            'header.parameters.0.value' => 'The template image is 6 MB. WhatsApp sends images up to 5 MB. Upload a smaller image or choose a previously used one.',
+        ]);
+
+        $this->assertNothingSent();
+    }
+
     public function test_a_failed_copy_gives_the_conversation_back(): void
     {
         $this->claimOnReply(null);

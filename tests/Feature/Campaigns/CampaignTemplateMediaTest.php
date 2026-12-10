@@ -190,7 +190,60 @@ class CampaignTemplateMediaTest extends CampaignTestCase
     {
         $this->cdn['big.jpg'] = [200, str_pad($this->jpg(), 5 * 1024 * 1024 + 1024, "\0")];
 
-        $this->assertRefused($this->submit($this->mediaTemplate('IMAGE', $this->cdnUrl('big.jpg')), 'IMAGE'));
+        $this->assertRefused(
+            $this->submit($this->mediaTemplate('IMAGE', $this->cdnUrl('big.jpg')), 'IMAGE'),
+            'The template image is 5.1 MB. WhatsApp sends images up to 5 MB. Upload a smaller image or choose a previously used one.'
+        );
+    }
+
+    /**
+     * ما حدث في الإنتاج (منشأة 214): Meta تعلن الحجم في Content-Length،
+     * فيتوقّف التنزيل قبل الجسم. الرسالة تقول الحجم بدل الرسالة العامة.
+     */
+    public function test_a_large_template_video_says_its_size_before_downloading_it(): void
+    {
+        $this->cdn['big.mp4'] = [200, $this->mp4(), ['Content-Length' => '19288252']];
+
+        $this->assertRefused(
+            $this->submit($this->mediaTemplate('VIDEO', $this->cdnUrl('big.mp4')), 'VIDEO'),
+            'The template video is 18.4 MB. WhatsApp sends videos up to 16 MB. Upload a smaller video or choose a previously used one.'
+        );
+        $this->assertSame([], $this->refreshes);
+    }
+
+    /** الرابط انتهى، وMeta جدّدته، والملف بالرابط الجديد فوق الحدّ: رسالة الحجم. */
+    public function test_a_renewed_link_to_a_large_file_says_its_size(): void
+    {
+        $this->cdn['old.mp4'] = [403, ''];
+        $this->cdn['new.mp4'] = [200, $this->mp4(), ['Content-Length' => '19288252']];
+        $this->refreshedComponents = $this->headerComponents('VIDEO', $this->cdnUrl('new.mp4'));
+
+        $this->assertRefused(
+            $this->submit($this->mediaTemplate('VIDEO', $this->cdnUrl('old.mp4')), 'VIDEO'),
+            'The template video is 18.4 MB. WhatsApp sends videos up to 16 MB. Upload a smaller video or choose a previously used one.'
+        );
+        $this->assertCount(1, $this->refreshes);
+        $this->assertSame([$this->cdnUrl('old.mp4'), $this->cdnUrl('new.mp4')], $this->downloads);
+    }
+
+    public function test_a_large_template_document_says_its_size(): void
+    {
+        $this->cdn['big.pdf'] = [200, $this->pdf(), ['Content-Length' => (string) (100 * 1024 * 1024 + 1)]];
+
+        $this->assertRefused(
+            $this->submit($this->mediaTemplate('DOCUMENT', $this->cdnUrl('big.pdf')), 'DOCUMENT'),
+            'The template document is 100.1 MB. WhatsApp sends documents up to 100 MB. Upload a smaller document or choose a previously used one.'
+        );
+    }
+
+    public function test_the_size_refusal_is_in_the_merchants_language(): void
+    {
+        app()->setLocale('ar');
+
+        $this->assertSame(
+            'حجم فيديو القالب 18.4 ميغابايت، والحد الأقصى في واتساب 16 ميغابايت. ارفع فيديو أصغر أو اختر ملفاً مستخدماً سابقاً.',
+            __('The template video is :size MB. WhatsApp sends videos up to :max MB. Upload a smaller video or choose a previously used one.', ['size' => '18.4', 'max' => '16'])
+        );
     }
 
     public function test_a_format_that_is_not_the_templates_is_refused(): void

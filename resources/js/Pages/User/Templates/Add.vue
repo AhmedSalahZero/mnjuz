@@ -433,6 +433,13 @@
                     </div>
                   </div>
                 </div>
+                <p
+                  v-if="headerFileError"
+                  class="text-xs text-red-600 mt-2"
+                  dir="auto"
+                  role="alert">
+                  {{ $t(headerFileError.key, headerFileError.params) }}
+                </p>
               </div>
 
               </template>
@@ -1025,7 +1032,7 @@
             v-if="error != null"
             class="bg-[#fae6e6] text-[darkred] rounded text-sm p-2 mb-4">
             <div>{{ $t('Error') }}:</div>
-            <div>{{ error }}</div>
+            <div dir="auto">{{ error }}</div>
             <button
               type="button"
               @click="closeModal"
@@ -1092,6 +1099,7 @@ import {
   locationButtonErrors,
   newLocationButton,
 } from '@/Composables/templateLocationButton.js'
+import { headerFileMissing, headerFileSizeError } from '@/Composables/templateHeaderLimits.js'
 import { cleanTemplateName } from '@/Composables/templateName.js'
 import { useTrans } from '@/Composables/useTrans'
 import { Link, router, usePage } from '@inertiajs/vue3'
@@ -1242,6 +1250,9 @@ const categoryOptions = ref([
 
 const previousExamples = ref({})
 
+// ملف أكبر من حدّ واتساب للإرسال: لا يُحفظ في النموذج، وتظهر رسالة الحجم.
+const headerFileError = ref(null)
+
 const changeHeaderType = (value) => {
   const currentType = form.value.header.format
 
@@ -1252,6 +1263,7 @@ const changeHeaderType = (value) => {
 
   // تغيير النوع
   form.value.header.format = value
+  headerFileError.value = null
 
   // استرجاع القيمة المحفوظة أو تعيين null
   form.value.header.example = previousExamples.value[value] ?? null
@@ -1271,6 +1283,16 @@ const handleFileUpload = (event) => {
   const file = event.target.files[0]
 
   if (!file) return
+
+  const sizeError = headerFileSizeError(file, form.value.header.format)
+  if (sizeError) {
+    // الملف السابق يُزال أيضاً كي لا يبقى ملف مختار مع رسالة «اختر ملفاً أصغر».
+    // removeFile يفرّغ الحقول، فيعمل اختيار الملف نفسه بعد ضغطه.
+    removeFile()
+    headerFileError.value = sizeError
+    return
+  }
+  headerFileError.value = null
 
   const fileType = file.type.split('/')[0] // image, video, application
 
@@ -1317,6 +1339,7 @@ const handleFileUpload = (event) => {
 // تحديث دالة removeFile:
 const removeFile = () => {
   form.value.header.example = null
+  headerFileError.value = null
   currentImageThumbnail.value = '/images/image-placeholder.png'
   currentVideoThumbnail.value = defaultVideoThumbnail
 
@@ -1492,6 +1515,10 @@ const isFormValid = computed(() => {
 
   // Exclude body.text validation if category is 'authentication'
   if (form.value.category !== 'AUTHENTICATION') {
+    if (headerFileMissing(form.value.header.format, form.value.header.example)) {
+      return false
+    }
+
     // تحقق من وجود example وأن له قيمة
     if (
       form.value.header.format !== 'TEXT' &&

@@ -1312,5 +1312,8 @@
     "Choose 1 to :max services for the booking.": "Chagua huduma 1 hadi :max kwa uhifadhi.",
     "Choose the language of the Lumora step.": "Chagua lugha ya hatua ya Lumora.",
     "The intro text can have at most :max characters.": "Maandishi ya utangulizi yanaweza kuwa na herufi zisizozidi :max.",
-    "Lumora": "Lumora"
+    "Lumora": "Lumora",
+    "The image is {size} MB. WhatsApp sends images up to {max} MB. Choose a smaller file.": "The image is {size} MB. WhatsApp sends images up to {max} MB. Choose a smaller file.",
+    "The video is {size} MB. WhatsApp sends videos up to {max} MB. Choose a smaller file.": "The video is {size} MB. WhatsApp sends videos up to {max} MB. Choose a smaller file.",
+    "The file is {size} MB. WhatsApp sends documents up to {max} MB. Choose a smaller file.": "The file is {size} MB. WhatsApp sends documents up to {max} MB. Choose a smaller file."
 }

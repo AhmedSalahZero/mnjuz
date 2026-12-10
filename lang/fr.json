@@ -1346,5 +1346,8 @@
     "Choose 1 to :max services for the booking.": "Choisissez de 1 à :max services pour la réservation.",
     "Choose the language of the Lumora step.": "Choisissez la langue de l'étape Lumora.",
     "The intro text can have at most :max characters.": "Le texte d'introduction peut contenir au plus :max caractères.",
-    "Lumora": "Lumora"
+    "Lumora": "Lumora",
+    "The image is {size} MB. WhatsApp sends images up to {max} MB. Choose a smaller file.": "The image is {size} MB. WhatsApp sends images up to {max} MB. Choose a smaller file.",
+    "The video is {size} MB. WhatsApp sends videos up to {max} MB. Choose a smaller file.": "The video is {size} MB. WhatsApp sends videos up to {max} MB. Choose a smaller file.",
+    "The file is {size} MB. WhatsApp sends documents up to {max} MB. Choose a smaller file.": "The file is {size} MB. WhatsApp sends documents up to {max} MB. Choose a smaller file."
 }

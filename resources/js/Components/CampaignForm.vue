@@ -1090,7 +1090,7 @@ watch(
 									{{ $t('Supported file extensions') }}: .mp4
 								</p>
 							</div>
-							<div v-if="form.errors['header.parameters.0.value']"
+							<div v-if="form.errors['header.parameters.0.value']" dir="auto"
 								class="form-error text-[#b91c1c] text-xs">{{ form.errors['header.parameters.0.value'] }}
 							</div>
 						</div>

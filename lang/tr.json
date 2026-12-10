@@ -1287,5 +1287,8 @@
     "Choose 1 to :max services for the booking.": "Randevu için 1 ile :max arasında hizmet seçin.",
     "Choose the language of the Lumora step.": "Lumora adımının dilini seçin.",
     "The intro text can have at most :max characters.": "Giriş metni en fazla :max karakter olabilir.",
-    "Lumora": "Lumora"
+    "Lumora": "Lumora",
+    "The image is {size} MB. WhatsApp sends images up to {max} MB. Choose a smaller file.": "The image is {size} MB. WhatsApp sends images up to {max} MB. Choose a smaller file.",
+    "The video is {size} MB. WhatsApp sends videos up to {max} MB. Choose a smaller file.": "The video is {size} MB. WhatsApp sends videos up to {max} MB. Choose a smaller file.",
+    "The file is {size} MB. WhatsApp sends documents up to {max} MB. Choose a smaller file.": "The file is {size} MB. WhatsApp sends documents up to {max} MB. Choose a smaller file."
 }

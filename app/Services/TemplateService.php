@@ -166,6 +166,10 @@ class TemplateService
                 return (new CarouselTemplateCreator($this->whatsappService, (int) $this->organizationId))->create($request);
             }
 
+            if ($response = $this->headerFileRefusal($request)) {
+                return $response;
+            }
+
             $location = TemplateLocationButton::fromRequestButtons($request->input('buttons'), $request->input('category'));
             if ($location['error'] !== null) {
                 return $this->locationButtonRefusal($location);
@@ -199,12 +203,52 @@ class TemplateService
             return response()->json(['success' => false,'message'=>'Some required fields have not been filled','errors'=>$validator->messages()->get('*')]);
         }
 
+        if ($response = $this->headerFileRefusal($request)) {
+            return $response;
+        }
+
         $location = TemplateLocationButton::fromRequestButtons($request->input('buttons'), $request->input('category'));
         if ($location['error'] !== null) {
             return $this->locationButtonRefusal($location);
         }
 
         return $this->whatsappService->updateTemplate($request, $uuid, $location['config']);
+    }
+
+    /**
+     * ملف ترويسة فوق حدّ واتساب للإرسال. Meta تقبله مثالاً للقالب ثم ترفض
+     * إرساله، فالقالب لا يُرسل أبداً. يُرفض هنا قبل أي طلب إلى Meta.
+     */
+    private function headerFileRefusal(Request $request)
+    {
+        $format = $request->input('header.format');
+        $file = $request->file('header.example');
+
+        if ($request->input('category') === 'AUTHENTICATION'
+            || !in_array($format, TemplateHeaderMedia::FORMATS, true)
+            || !$file instanceof \Illuminate\Http\UploadedFile) {
+            return null;
+        }
+
+        $maxKilobytes = TemplateHeaderMedia::maxKilobytes($format);
+
+        if ($file->getSize() <= $maxKilobytes * 1024) {
+            return null;
+        }
+
+        $messages = [
+            'IMAGE' => 'The image is :size MB. WhatsApp sends images up to :max MB. Choose a smaller file.',
+            'VIDEO' => 'The video is :size MB. WhatsApp sends videos up to :max MB. Choose a smaller file.',
+            'DOCUMENT' => 'The file is :size MB. WhatsApp sends documents up to :max MB. Choose a smaller file.',
+        ];
+
+        return response()->json([
+            'success' => false,
+            'message' => __($messages[$format], [
+                'size' => TemplateHeaderMedia::sizeInMegabytes($file->getSize()),
+                'max' => intdiv($maxKilobytes, 1024),
+            ]),
+        ]);
     }
 
     /**
