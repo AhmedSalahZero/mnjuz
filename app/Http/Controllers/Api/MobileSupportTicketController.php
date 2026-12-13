@@ -9,6 +9,7 @@ use App\Models\Ticket;
 use App\Models\TicketCategory;
 use App\Models\TicketComment;
 use App\Services\TicketService;
+use App\Services\WebChat\SupportLiveChat;
 use App\Services\WazSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -75,6 +76,20 @@ class MobileSupportTicketController extends Controller
         $payload['data']['priorities'] = self::PRIORITIES;
 
         return response()->json($payload);
+    }
+
+    /**
+     * زرّ «تواصل معنا مباشرة»: رابط صفحة المحادثة المباشرة مع فريق الدعم.
+     * available=false يُخفي الزرّ (الإعداد ناقص أو الدعم لا يستقبل الآن).
+     */
+    public function liveChat(Request $request, SupportLiveChat $chat): JsonResponse
+    {
+        $available = $chat->widget() !== null;
+
+        return $this->ok([
+            'available' => $available,
+            'url' => $available ? $chat->link($request->user(), $this->organizationId($request)) : null,
+        ]);
     }
 
     public function show(Request $request, string $uuid): JsonResponse

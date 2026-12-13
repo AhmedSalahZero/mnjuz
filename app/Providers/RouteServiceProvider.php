@@ -35,6 +35,13 @@ class RouteServiceProvider extends ServiceProvider
                 ->prefix('api/webchat/v1')
                 ->group(base_path('routes/webchat.php'));
 
+            // صفحة المحادثة المباشرة مع الدعم في WebView التطبيق: الرابط الموقّع
+            // هو الإذن، فلا جلسة ولا مجموعة web. قبل web.php ومسار /support/{uuid?}.
+            // التوقيع يفحصه الـ controller: إعادة التحميل تصل بلا توقيع.
+            Route::middleware('webchat')
+                ->get(\App\Services\WebChat\SupportLiveChat::PATH, [\App\Http\Controllers\WebChat\SupportLiveChatController::class, 'show'])
+                ->name(\App\Services\WebChat\SupportLiveChat::ROUTE);
+
             Route::middleware('api')
                 ->prefix('api')
                 ->group(base_path('routes/api.php'));

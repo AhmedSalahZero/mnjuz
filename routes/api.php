@@ -189,6 +189,8 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	// غير /tickets أعلاه: تلك حالة محادثات العملاء.
 	Route::get('/support-tickets', [App\Http\Controllers\Api\MobileSupportTicketController::class, 'index']);
 	Route::post('/support-tickets', [App\Http\Controllers\Api\MobileSupportTicketController::class, 'store']);
+	// المحادثة المباشرة مع الدعم: رابط موقّع يفتحه التطبيق في WebView. قبل {uuid}.
+	Route::get('/support-tickets/live-chat', [App\Http\Controllers\Api\MobileSupportTicketController::class, 'liveChat']);
 	Route::get('/support-tickets/{uuid}', [App\Http\Controllers\Api\MobileSupportTicketController::class, 'show']);
 	Route::post('/support-tickets/{uuid}/comment', [App\Http\Controllers\Api\MobileSupportTicketController::class, 'comment']);
 	Route::post('/support-tickets/{uuid}/status', [App\Http\Controllers\Api\MobileSupportTicketController::class, 'changeStatus']);

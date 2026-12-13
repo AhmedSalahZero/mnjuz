@@ -170,7 +170,7 @@ class WidgetController extends Controller
         return response()->json([
             'token' => $token,
             'visitor' => $this->visitorView($visitor),
-            'channel' => $this->channelFor($visitor),
+            'channel' => self::channelFor($visitor),
         ], 201);
     }
 
@@ -182,7 +182,7 @@ class WidgetController extends Controller
 
         return response()->json([
             'visitor' => $this->visitorView($visitor),
-            'channel' => $this->channelFor($visitor),
+            'channel' => self::channelFor($visitor),
             'unread_count' => $this->unreadCount($visitor),
             'last_message' => $last ? WebChatMessagePresenter::forVisitor($visitor)->present($last) : null,
         ]);
@@ -398,8 +398,8 @@ class WidgetController extends Controller
             : 0;
     }
 
-    /** قناة الزائر الخاصّة كما يشترك بها pusher-js — أو null إن كان البثّ معطّلاً. */
-    private function channelFor(WebChatVisitor $visitor): ?string
+    /** قناة الزائر الخاصّة كما يشترك بها pusher-js — أو null إن كان البثّ معطّلاً. وتقرؤها صفحة الدعم (SupportLiveChat). */
+    public static function channelFor(WebChatVisitor $visitor): ?string
     {
         return self::realtimeEnabled()
             ? 'private-' . WebChatVisitorEvent::channelName((int) $visitor->organization_id, (string) $visitor->uuid)

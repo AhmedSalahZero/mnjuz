@@ -27,6 +27,11 @@ export interface MountContext {
     preview: boolean
     open: boolean
     /**
+     * صفحة المحادثة المباشرة مع الدعم في WebView التطبيق (data-mnjz-embedded):
+     * مفتوحة دائماً وتملأ الشاشة، بلا إغلاق ولا زرّ عائم.
+     */
+    embedded?: boolean
+    /**
      * للاختبارات وحدها: مدّة نقاط الكتابة ثابتة، و0 بلا نقاط. غائبة في
      * الإنتاج (main.tsx لا يضعها): المدّة من طول النص (core/typing.ts).
      */
@@ -110,7 +115,8 @@ export function Widget({ ctx }: { ctx: MountContext }) {
         [ctx.base, ctx.key, ctx.preview],
     )
 
-    const [open, setOpen] = useState(ctx.open)
+    const embedded = ctx.embedded === true
+    const [open, setOpen] = useState(ctx.open || embedded)
     const [messages, setMessages] = useState<WidgetMessage[]>([])
     const messagesRef = useRef(messages)
     messagesRef.current = messages
@@ -777,12 +783,12 @@ export function Widget({ ctx }: { ctx: MountContext }) {
 
     return (
         <div
-            class={`mnjz-root mnjz-${appearance.position}`}
+            class={`mnjz-root mnjz-${appearance.position}${embedded ? ' mnjz-embedded' : ''}`}
             dir={lang === 'ar' ? 'rtl' : 'ltr'}
             lang={lang}
             style={panelStyle}
             onKeyDown={(event) => {
-                if (event.key === 'Escape' && open) setOpen(false)
+                if (event.key === 'Escape' && open && !embedded) setOpen(false)
             }}
         >
             {open && (
@@ -804,9 +810,11 @@ export function Widget({ ctx }: { ctx: MountContext }) {
                         >
                             {lang === 'ar' ? 'EN' : 'ع'}
                         </button>
-                        <button type="button" class="mnjz-icon mnjz-close" aria-label={t('close')} onClick={() => setOpen(false)}>
-                            <Icon icon={faXmark} />
-                        </button>
+                        {!embedded && (
+                            <button type="button" class="mnjz-icon mnjz-close" aria-label={t('close')} onClick={() => setOpen(false)}>
+                                <Icon icon={faXmark} />
+                            </button>
+                        )}
                     </header>
 
                     {!config.available && !token ? (
@@ -910,10 +918,12 @@ export function Widget({ ctx }: { ctx: MountContext }) {
                 </div>
             )}
 
-            <button type="button" class="mnjz-launcher" aria-label={open ? t('close') : t('open')} aria-expanded={open} onClick={toggle}>
-                {open ? <Icon icon={faXmark} class="mnjz-launcher-x" /> : <Icon icon={faCommentDots} class="mnjz-launcher-icon" />}
-                {!open && unread > 0 && <span class="mnjz-badge">{unread > 9 ? '9+' : unread}</span>}
-            </button>
+            {!embedded && (
+                <button type="button" class="mnjz-launcher" aria-label={open ? t('close') : t('open')} aria-expanded={open} onClick={toggle}>
+                    {open ? <Icon icon={faXmark} class="mnjz-launcher-x" /> : <Icon icon={faCommentDots} class="mnjz-launcher-icon" />}
+                    {!open && unread > 0 && <span class="mnjz-badge">{unread > 9 ? '9+' : unread}</span>}
+                </button>
+            )}
         </div>
     )
 }
