@@ -96,6 +96,18 @@
     .mnjz-root:has(.mnjz-panel) .mnjz-launcher { display: none; }
 }
 
+/* صفحة الدعم في WebView التطبيق: النافذة هي الصفحة كلها، بأيّ عرض. */
+.mnjz-root.mnjz-embedded .mnjz-panel {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
+    animation: none;
+}
+
 .mnjz-head {
     display: flex;
     align-items: center;

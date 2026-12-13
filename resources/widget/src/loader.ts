@@ -60,6 +60,12 @@ const ICON = `<svg width="26" height="26" viewBox="0 0 ${faCommentDots.icon[0]} 
 
     const base = new URL(script.src, location.href).origin
     const preview = script.dataset.mnjzPreview === '1'
+    // صفحة الدعم في WebView التطبيق: تُفتح النافذة فوراً، والصفحة تعرض بديلاً
+    // حين لا تعمل المحادثة (حدث mnjz:unavailable).
+    const embedded = script.dataset.mnjzEmbedded === '1'
+    const unavailable = () => {
+        if (embedded) window.dispatchEvent(new CustomEvent('mnjz:unavailable'))
+    }
     const root = apiRoot(base, key)
     const storage = createStorage(key)
     const startedAt = Date.now()
@@ -85,15 +91,16 @@ const ICON = `<svg width="26" height="26" viewBox="0 0 ${faCommentDots.icon[0]} 
     const start = () => {
         getJson(preview ? 'config?preview=1' : 'config')
             .then((config: LoaderConfig | null) => {
-                if (!config) return
+                if (!config) return unavailable()
 
                 // الاشتراك منتهٍ ولا محادثة قائمة: لا زرّ لما لا يعمل.
-                if (!config.available && !storage.read().token) return
+                if (!config.available && !storage.read().token) return unavailable()
 
                 launcher(config)
             })
             .catch(() => {
                 // الـ widget لا يُفسد صفحة التاجر أبداً.
+                unavailable()
             })
     }
 
@@ -124,7 +131,8 @@ const ICON = `<svg width="26" height="26" viewBox="0 0 ${faCommentDots.icon[0]} 
         button.appendChild(badge)
 
         shadow.appendChild(style)
-        shadow.appendChild(button)
+        // المضمَّن بلا زرّ: الواجهة تُحمَّل فوراً وتحلّ محلّه.
+        if (!embedded) shadow.appendChild(button)
 
         let loading = false
         let wantOpen = false
@@ -133,7 +141,7 @@ const ICON = `<svg width="26" height="26" viewBox="0 0 ${faCommentDots.icon[0]} 
         const mount = () => {
             if (timer) clearInterval(timer)
 
-            window.MnjzWebchatApp?.mount({ root: shadow, base, key, config, preview, open: wantOpen })
+            window.MnjzWebchatApp?.mount({ root: shadow, base, key, config, preview, open: wantOpen, embedded })
         }
 
         const loadApp = (open: boolean) => {
@@ -154,6 +162,7 @@ const ICON = `<svg width="26" height="26" viewBox="0 0 ${faCommentDots.icon[0]} 
             app.onload = mount
             app.onerror = () => {
                 loading = false
+                unavailable()
             }
             document.head.appendChild(app)
         }
@@ -184,7 +193,7 @@ const ICON = `<svg width="26" height="26" viewBox="0 0 ${faCommentDots.icon[0]} 
             timer = setInterval(refreshBadge, BADGE_POLL_MS)
         }
 
-        if (preview) {
+        if (preview || embedded) {
             loadApp(true)
         }
     }

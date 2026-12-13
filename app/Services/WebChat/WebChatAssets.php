@@ -27,13 +27,29 @@ final class WebChatAssets
             return null;
         }
 
-        $version = Cache::remember(
-            'webchat_bundle_version:' . filemtime($path),
+        return url(self::DIRECTORY . '/app.js') . '?v=' . self::version($path, 'webchat_bundle_version:');
+    }
+
+    /**
+     * loader.js ببصمته، لصفحة المحادثة المباشرة مع الدعم وحدها: بعد كل نشر
+     * يُحمَّل الجديد فوراً. كود التاجر يبقى على loaderUrl() الثابت.
+     */
+    public static function versionedLoaderUrl(): string
+    {
+        $path = public_path(self::DIRECTORY . '/loader.js');
+
+        return is_file($path)
+            ? self::loaderUrl() . '?v=' . self::version($path, 'webchat_loader_version:')
+            : self::loaderUrl();
+    }
+
+    private static function version(string $path, string $prefix): string
+    {
+        return Cache::remember(
+            $prefix . filemtime($path),
             3600,
             static fn () => substr((string) md5_file($path), 0, 12)
         );
-
-        return url(self::DIRECTORY . '/app.js') . '?v=' . $version;
     }
 
     public static function loaderUrl(): string

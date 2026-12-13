@@ -3252,5 +3252,12 @@
     "Booking status changed": "تغير حالة حجز",
     "Booking deleted": "حذف حجز",
     "New client in a branch": "ظهور عميل جديد في فرع",
-    "Client details updated": "تعديل بيانات عميل"
+    "Client details updated": "تعديل بيانات عميل",
+    "Live chat": "المحادثة المباشرة",
+    "This link was already used. Open the live chat again from the app.": "سبق استخدام هذا الرابط. افتح المحادثة المباشرة من التطبيق مرة أخرى.",
+    "You no longer have access to this account.": "لم تعد لديك صلاحية على هذه المنشأة.",
+    "Live chat is not available right now. You can open a ticket from the support screen.": "المحادثة المباشرة غير متاحة حالياً. يمكنك فتح تذكرة من شاشة الدعم.",
+    "This link has expired. Open the live chat again from the app.": "انتهت صلاحية هذا الرابط. افتح المحادثة المباشرة من التطبيق مرة أخرى.",
+    "Open the live chat again from the app.": "افتح المحادثة المباشرة من التطبيق مرة أخرى.",
+    "Could not open the chat right now. Open it again from the app.": "تعذر فتح المحادثة الآن. افتحها من التطبيق مرة أخرى."
 }

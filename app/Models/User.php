@@ -49,6 +49,8 @@ class User extends Authenticatable implements MustVerifyEmail
         // سرّ المصادقة الثنائية: المستخدم يُسلسَل كاملاً حيث يُحمَّل كعلاقة
         // (مرسل الرسالة، صاحب التذكرة) فيصل إلى متصفّح كل موظف في المنشأة.
         'tfa_secret',
+        // فيه توكن زائر المحادثة المباشرة مع الدعم (SupportLiveChat)، مشفّراً.
+        'meta',
     ];
 
     /**

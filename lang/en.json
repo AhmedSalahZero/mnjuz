@@ -2997,5 +2997,12 @@
     "Booking status changed": "Booking status changed",
     "Booking deleted": "Booking deleted",
     "New client in a branch": "New client in a branch",
-    "Client details updated": "Client details updated"
+    "Client details updated": "Client details updated",
+    "Live chat": "Live chat",
+    "This link was already used. Open the live chat again from the app.": "This link was already used. Open the live chat again from the app.",
+    "You no longer have access to this account.": "You no longer have access to this account.",
+    "Live chat is not available right now. You can open a ticket from the support screen.": "Live chat is not available right now. You can open a ticket from the support screen.",
+    "This link has expired. Open the live chat again from the app.": "This link has expired. Open the live chat again from the app.",
+    "Open the live chat again from the app.": "Open the live chat again from the app.",
+    "Could not open the chat right now. Open it again from the app.": "Could not open the chat right now. Open it again from the app."
 }
