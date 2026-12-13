@@ -1,9 +1,11 @@
 <script setup>
-import { computed, ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { default as axios } from 'axios'
 import ChatBubble from '@/Components/ChatComponents/ChatBubble.vue'
 import ChatMediaAlbum from '@/Components/ChatComponents/ChatMediaAlbum.vue'
 import { groupMediaAlbums } from '@/Composables/mediaAlbums'
+import { fetchOlderMessages, keepOlderLoadedMessages } from '@/Composables/mergeChatIntoThread'
+import { usePage } from '@inertiajs/vue3'
 
 const props = defineProps({
 	contactId: {
@@ -65,41 +67,69 @@ const visibleMessages = computed(() =>
  * عشر فقاعات متراصّة كانت تبتلع المحادثة وتُخفي ما قبلها.
  */
 const renderItems = computed(() => groupMediaAlbums(visibleMessages.value))
-watch(
-	() => props.initialMessages,
-	(newInitialMessages) => {
-		messages.value = newInitialMessages
-	},
-)
-watch(
-	() => props.hasMoreMessages,
-	(newHasMoreMessages) => {
-		hasMore.value = newHasMoreMessages
-	},
-)
-watch(
-	() => props.initialNextPage,
-	(newInitialNextPage) => {
-		nextPage.value = newInitialNextPage
-	},
-)
+const page = usePage()
 const loading = ref(false)
 const nextPage = ref(props.initialNextPage)
 const hasMore = ref(props.hasMoreMessages)
 
+// تزيد كلما استُبدلت رسائل الشاشة (فتح محادثة، تحديثها من الخادم) وعند إزالة
+// المكوّن. ردّ «تحميل المزيد» يُقبل لنفس النسخة فقط: الموظف قد يفتح العميل نفسه
+// من جديد قبل الرد، أو يرجع بـ Back إلى محادثة أخرى.
+let threadGeneration = 0
+onUnmounted(() => {
+	threadGeneration++
+})
+
+// ترقيم الصفحات في props الصفحة نفسها: Inertia يحفظها في سجلّ المتصفّح قبل كل
+// انتقال، فيرجع مع Back مطابقاً للرسائل المحمّلة.
+const savePaging = () => {
+	page.props.hasMoreMessages = hasMore.value
+	page.props.nextPage = nextPage.value
+}
+
+watch(
+	() => [props.contactId, props.initialMessages],
+	([contactId, newInitialMessages], [previousContactId]) => {
+		// المحادثة نفسها من الخادم من جديد: تبقى الرسائل الأقدم التي حمّلها الموظف.
+		const serverCount = newInitialMessages?.length ?? 0
+		if (contactId === previousContactId) keepOlderLoadedMessages(messages.value, newInitialMessages)
+		const keptOlder = (newInitialMessages?.length ?? 0) > serverCount
+		messages.value = newInitialMessages
+		threadGeneration++
+		loading.value = false
+
+		// بقيت رسائل أقدم: ترقيمها المحلي هو الصحيح، والخادم يرسل ترقيم صفحته الأولى.
+		if (!keptOlder) {
+			hasMore.value = props.hasMoreMessages
+			nextPage.value = props.initialNextPage
+		}
+		savePaging()
+	},
+)
+
 const loadMoreMessages = async () => {
 	if (loading.value || !hasMore.value) return
 
+	const contactId = props.contactId
+	const generation = threadGeneration
 	loading.value = true
 	try {
-		const response = await axios.get(`/chats/${props.contactId}/messages?page=${nextPage.value}`)
-		messages.value = [...response.data.messages, ...messages.value]
-		hasMore.value = response.data.hasMoreMessages
-		nextPage.value = response.data.nextPage
+		const result = await fetchOlderMessages({
+			page: nextPage.value,
+			fetchPage: (pageNumber) => axios.get(`/chats/${contactId}/messages?page=${pageNumber}`).then((response) => response.data),
+			shown: () => messages.value,
+			isStale: () => threadGeneration !== generation,
+		})
+		if (!result) return
+
+		messages.value.unshift(...result.older)
+		hasMore.value = result.hasMore
+		nextPage.value = result.nextPage
+		savePaging()
 	} catch (error) {
 		console.error('Error loading messages:', error)
 	} finally {
-		loading.value = false
+		if (threadGeneration === generation) loading.value = false
 	}
 }
 </script>

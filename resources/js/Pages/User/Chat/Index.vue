@@ -23,7 +23,7 @@
 					:chatSortDirection="props.chat_sort_direction"
 					:contactCategoriesEnabled="props.contactCategoriesEnabled"
 					:hasMoreContacts="hasMoreContacts"
-					:isLoadingMoreContacts="isLoadingMoreContacts"
+					:isLoadingMoreContacts="isLoadingMoreContacts || refreshingList"
 					:connectedChannels="props.connectedChannels || []"
 					:teamMembers="teamMembers"
 					@load-more-contacts="loadMoreContacts" />
@@ -90,7 +90,7 @@ import Contact from '@/Components/ContactInfo.vue'
 import { router, usePage } from '@inertiajs/vue3'
 import { default as axios } from 'axios'
 import debounce from 'lodash/debounce'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
 import { getOrJoinChatChannel } from '../../../echo'
 import { applyAiAssistanceUpdate } from '@/Composables/contactUpdates'
 import { mergeChatIntoThread } from '@/Composables/mergeChatIntoThread'
@@ -98,6 +98,8 @@ import { holdArrival, shouldHoldArrival } from '@/Composables/filteredChatArriva
 import { applyAssigneeChange, teamMemberMap } from '@/Composables/conversationAssignee'
 import { composerLockFor } from '@/Composables/conversationOwnership'
 import { applyReplyLockEvent, REPLY_LOCKED, remoteLock, remoteLockFromRefusal } from '@/Composables/replyLock'
+import { takeChatListHistoryRestore } from '@/Composables/chatListHistoryRestore'
+import { whenNoVisitInFlight } from '@/Composables/broadcastReconnect'
 import AppLayout from './../Layout/App.vue'
 const props = defineProps({
 	rows: Array,
@@ -317,13 +319,104 @@ const nextContactsPage = ref(props.nextContactsPage)
 const isLoadingMoreContacts = ref(false)
 let consecutiveEmptyContactLoads = 0
 
+// ما في الصفحة قد يكون قديماً في حالتين، فتُطلب القائمة والمحادثة المفتوحة من
+// الخادم من جديد:
+// - رجعت بزرّ الرجوع: Inertia بناها من نسخة محفوظة في سجلّ المتصفّح.
+// - عاد الاتصال اللحظي بعد انقطاع (قفل الهاتف مثلاً): ما بُثّ أثناءه لم يصل.
+// وحتى تصل القائمة لا يُطلب «تحميل المزيد» على النسخة القديمة.
+const refreshingList = ref(takeChatListHistoryRestore())
+// يزيد كلما استُبدلت القائمة، فصفحة «تحميل المزيد» طُلبت قبل الاستبدال تُهمَل.
+let listGeneration = 0
+let stopWatchingReconnect = null
+let stopWaitingForVisit = null
+// تحديث المحادثة المفتوحة جارٍ (انظر مراقبة التمرير لآخر المحادثة).
+let refreshingOpenChat = false
+
+// من مسار «تحميل المزيد» لا بإعادة الصفحة: إعادة /chats/{uuid} تعلّم رسائل
+// المحادثة مقروءة. وطلب axios لا يلغيه فتح محادثة أثناءه.
+async function refreshListFromServer() {
+	const generation = ++listGeneration
+	const query = window.location.search
+	refreshingList.value = true
+	try {
+		const params = new URLSearchParams(query)
+		params.set('contact_page', 1)
+		const response = await axios.get('/chats/load-more?' + params.toString())
+		// قائمة أحدث استُبدلت أثناء الطلب، أو تغيّر البحث أو الفلتر.
+		if (generation !== listGeneration || window.location.search !== query) return
+		const fresh = response.data
+		const data = deduplicateContacts(fresh.data ?? [])
+		// المحادثة المفتوحة تُطلب معها فتُعلَّم مقروءة، كما عند فتحها من القائمة.
+		const openRow = contact.value?.id ? data.find((c) => c.id === contact.value.id) : null
+		if (openRow) openRow.unread_messages = 0
+		rows.value = { data }
+		rowCount.value = fresh.rowCount ?? rowCount.value
+		hasMoreContacts.value = fresh.hasMoreContacts ?? false
+		nextContactsPage.value = fresh.nextContactsPage ?? null
+		consecutiveEmptyContactLoads = 0
+	} catch (e) {
+		// فشل الطلب: تبقى القائمة كما هي ويعود «تحميل المزيد» للعمل.
+		console.error('refreshListFromServer error', e)
+	} finally {
+		if (generation === listGeneration) refreshingList.value = false
+	}
+}
+
+// المحادثة المفتوحة: رسائلها التي وصلت بعد النسخة المحفوظة، أو أثناء الانقطاع.
+// فتحها يعلّمها مقروءة على الخادم، وهي الآن ظاهرة للموظف فعلاً. flash: رسالة
+// الخادم حين لا تُفتح (حُذفت، أو لم تعد للموظف صلاحية عليها) فيعود إلى /chats.
+const OPEN_CHAT_PROPS = ['contact', 'chatThread', 'hasMoreMessages', 'nextPage', 'ticket', 'unreadMessages', 'flash']
+
+// بلا محادثة مفتوحة يُطلب عدّاد غير المقروءة في القائمة الجانبية وحده.
+// التحديث ينتظر فتح محادثة جارياً: زيارة Inertia جديدة كانت تلغيه.
+function refreshOpenChatFromServer() {
+	stopWaitingForVisit?.()
+	const uuid = contact.value?.uuid ?? null
+	stopWaitingForVisit = whenNoVisitInFlight(router, () => {
+		stopWaitingForVisit = null
+		// الزيارة التي انتظرناها فتحت محادثة أخرى أو أغلقتها: صفحتها جديدة من الخادم.
+		if ((contact.value?.uuid ?? null) !== uuid) return
+		refreshingOpenChat = true
+		router.reload({
+			only: uuid ? OPEN_CHAT_PROPS : ['unreadMessages'],
+			replace: true,
+			onFinish: () => {
+				refreshingOpenChat = false
+			},
+		})
+	})
+}
+
+function refreshFromServer() {
+	refreshListFromServer()
+	refreshOpenChatFromServer()
+}
+
+onMounted(() => {
+	if (refreshingList.value) refreshFromServer()
+	if (!props.organizationId) return
+	try {
+		const channel = getOrJoinChatChannel(props.organizationId, props.user.id, usePage().props.broadcast)
+		stopWatchingReconnect = channel.onResubscribe(refreshFromServer)
+	} catch (error) {
+		// البثّ ميزة مساعدة: تعذّر الاتصال لا يوقف الصفحة.
+	}
+})
+
+onUnmounted(() => {
+	stopWatchingReconnect?.()
+	stopWaitingForVisit?.()
+})
+
 async function loadMoreContacts() {
-	if (isLoadingMoreContacts.value || !hasMoreContacts.value || nextContactsPage.value === null) return
+	if (isLoadingMoreContacts.value || refreshingList.value || !hasMoreContacts.value || nextContactsPage.value === null) return
 	isLoadingMoreContacts.value = true
+	const generation = listGeneration
 	try {
 		const params = new URLSearchParams(window.location.search)
 		params.set('contact_page', nextContactsPage.value)
 		const response = await axios.get('/chats/load-more?' + params.toString())
+		if (generation !== listGeneration) return
 		const newData = response.data
 		const currentData = rows.value?.data ?? []
 		// Deduplication: avoid showing the same contact twice (pagination boundary issue)
@@ -385,14 +478,32 @@ watch(
 	() => props.contact,
 	(newContact) => {
 		contact.value = newContact
+		// فتحها علّمها مقروءة على الخادم. تحديث للقائمة طُلب قبل ذلك (عودة الاتصال
+		// أثناء فتحها) يعيد على صفّها عدداً قديماً.
+		const openRow = newContact?.id ? rows.value?.data?.find((c) => c.id === newContact.id) : null
+		if (openRow) openRow.unread_messages = 0
 	},
 	{}
 )
+// «تحميل المزيد» يضيف الرسائل الأقدم في أوّل المصفوفة نفسها: يزيد طولها وآخرها كما هو.
+const olderMessagesPrepended = ([contactId, length, thread, last], [previousContactId, previousLength, previousThread, previousLast]) =>
+	contactId === previousContactId && thread === previousThread && last === previousLast && length > previousLength
+
 // التمرير لنهاية المحادثة عند فتح محادثة — ننتظر التخطيط والوسائط ثم نستخدم ResizeObserver عند تحميل الصور
 watch(
-	() => [props.contact?.id, props.chatThread?.length],
 	() => {
+		// toRaw: المصفوفة وآخر عنصر للمقارنة فقط، بلا مراقبة جديدة.
+		const thread = toRaw(props.chatThread)
+		return [props.contact?.id, props.chatThread?.length, thread, thread?.[thread.length - 1]]
+	},
+	(current, previous = []) => {
+		const [contactId] = current
+		const [previousContactId] = previous
 		if (!props.contact || !props.chatThread?.length) return
+		if (olderMessagesPrepended(current, previous)) return
+		// تحديث المحادثة نفسها بعد عودة الاتصال: الموظف يقرأ رسائل أقدم فلا
+		// يُنقل إلى آخرها. القياس قبل رسم الجديد، فآخرها هنا = ما كان يراه.
+		if (refreshingOpenChat && contactId === previousContactId && !isThreadScrolledToBottom()) return
 		// إلغاء أي مراقبة سابقة
 		if (typeof scrollResizeCleanup.value === 'function') {
 			scrollResizeCleanup.value()
@@ -460,6 +571,12 @@ watch(
 
 function toggleContactView(value) {
 	displayContactInfo.value = value
+}
+
+function isThreadScrolledToBottom() {
+	const container = scrollContainer2.value
+	if (!container) return true
+	return container.scrollHeight - container.scrollTop - container.clientHeight < 80
 }
 
 const scrollToBottom = () => {

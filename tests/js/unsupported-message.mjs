@@ -183,6 +183,7 @@ const Bubble = await load('resources/js/Components/ChatComponents/ChatBubble.vue
 ])
 const Thread = await load('resources/js/Components/ChatComponents/ChatThread.vue', [
     [/from ['"]axios['"]/g, axiosStub],
+    [/from ['"]@inertiajs\/vue3['"]/g, inertiaStub],
     [/from ['"]@\/Components\/ChatComponents\/ChatBubble\.vue['"]/g, bubbleStub],
     [/from ['"]@\/Components\/ChatComponents\/ChatMediaAlbum\.vue['"]/g, albumStub],
 ])
