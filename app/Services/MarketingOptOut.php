@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\ContactUpdated;
 use App\Models\Campaign;
 use App\Models\CampaignLog;
 use App\Models\Contact;
@@ -64,8 +65,11 @@ class MarketingOptOut
      */
     public function optOut(Contact $contact, bool $leaveGroups = false): array
     {
-        return DB::transaction(function () use ($contact, $leaveGroups) {
+        $newlyMarked = [];
+
+        $ids = DB::transaction(function () use ($contact, $leaveGroups, &$newlyMarked) {
             $ids = $this->sameNumberIds($contact);
+            $newlyMarked = DB::table('contacts')->whereIn('id', $ids)->whereNull('marketing_opted_out_at')->pluck('id')->all();
 
             // الشخص انسحب يوم طلب أوّل مرّة: التاريخ الأقدم بين صفوفه يُعمَّم،
             // وصفٌّ معلَّم أصلاً يبقى على تاريخه (الذي يُحتجّ به عند المراجعة).
@@ -84,6 +88,26 @@ class MarketingOptOut
 
             return $ids;
         }, 3);
+
+        $this->announceChanged($newlyMarked);
+
+        return $ids;
+    }
+
+    /**
+     * يُعلن الشاشات المفتوحة بكل صفّ تغيّرت علامته فعلاً، والصفوف التوأم معه.
+     *
+     * @param  array<int, int|string>  $contactIds
+     */
+    private function announceChanged(array $contactIds): void
+    {
+        if ($contactIds === []) {
+            return;
+        }
+
+        Contact::whereIn('id', $contactIds)->get()->each(
+            fn (Contact $row) => ContactUpdated::announce($row, ['marketing_opted_out'], ContactUpdated::VIA_MARKETING)
+        );
     }
 
     /**
@@ -115,6 +139,8 @@ class MarketingOptOut
         }
 
         $contact->forceFill(['marketing_opted_out_at' => null])->syncOriginalAttribute('marketing_opted_out_at');
+
+        $this->announceChanged($rows->keys()->all());
 
         return $rows->map(fn ($at) => (string) $at)->all();
     }

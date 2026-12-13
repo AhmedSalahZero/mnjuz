@@ -2,6 +2,7 @@
 
 namespace App\Models;
 use App\Events\ContactAiAssistanceUpdated;
+use App\Events\ContactUpdated;
 use App\Events\ConversationAssigneeChanged;
 use App\Helpers\DateTimeHelper;
 use App\Http\Traits\HasUuid;
@@ -599,13 +600,22 @@ class Contact extends Model
     }
 	public function markAsBlocked():void
 	{
-		$this->is_blocked = true ;
-		$this->save() ;
+		$this->setBlocked(true);
 	}
 	public function markAsUnBlocked():void
 	{
-		$this->is_blocked = false ;
-		$this->save() ;
+		$this->setBlocked(false);
+	}
+
+	private function setBlocked(bool $blocked): void
+	{
+		$was = (bool) $this->is_blocked;
+		$this->is_blocked = $blocked;
+		$this->save();
+
+		if ($was !== $blocked) {
+			ContactUpdated::announce($this, ['is_blocked'], ContactUpdated::VIA_BLOCK);
+		}
 	}
 	public function encryptPhoneNumber(bool $phoneMustBeEncrypted):?string
 	{

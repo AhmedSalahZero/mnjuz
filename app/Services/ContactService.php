@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\ContactUpdated;
 use App\Helpers\DateTimeHelper;
 use App\Helpers\WebhookHelper;
 use App\Models\Chat;
@@ -190,14 +191,17 @@ class ContactService
 		if($request->has('is_blocked')){
 			$contact->is_blocked = $request->boolean('is_blocked');
 		}
+		$changed = $uuid === null ? [] : $this->changedFields($contact);
 		$contact->updated_at =now();
 		$contact->save();
-		
+
         if($request->has('group')){
             $groupUuids = array_map('trim', (array) $request->group);
 			$columnName = $request->is('api/v1/*') ? 'id' : 'uuid';
             $groupIds = ContactGroup::whereIn($columnName, $groupUuids)->pluck('id')->toArray();
-            $contact->contactGroups()->sync($groupIds);
+            if ($this->syncChangedAnything($contact->contactGroups()->sync($groupIds))) {
+                $changed[] = 'groups';
+            }
         }
         if ($request->has('categories')) {
             $categoryUuids = array_map('trim', (array) $request->categories);
@@ -206,7 +210,14 @@ class ContactService
                 ->whereIn($columnName, $categoryUuids)
                 ->pluck('id')
                 ->toArray();
-            $contact->contactCategories()->sync($categoryIds);
+            if ($this->syncChangedAnything($contact->contactCategories()->sync($categoryIds))) {
+                $changed[] = 'categories';
+            }
+        }
+
+        // التعديل وحده: العميل الجديد يصل مع أول رسالة في NewChatEvent.
+        if ($uuid !== null) {
+            ContactUpdated::announce($contact, $changed, ContactUpdated::VIA_EDIT);
         }
 
         // Prepare a clean contact object for webhook
@@ -220,9 +231,62 @@ class ContactService
 
     public function favorite(object $request, $uuid){
         $contact = Contact::where('uuid', $uuid)->firstOrFail();
+        $wasFavorite = (bool) $contact->is_favorite;
         $contact->is_favorite = $request->favorite;
         $contact->updated_at = date('Y-m-d H:i:s');
         $contact->save();
+
+        if ((bool) $contact->is_favorite !== $wasFavorite) {
+            ContactUpdated::announce($contact, ['is_favorite'], ContactUpdated::VIA_FAVORITE);
+        }
+    }
+
+    /**
+     * ما تغيّر فعلاً قبل الحفظ، بأسماء الحمولة. الموديل يرى false مقابل 0
+     * و"" مقابل null تغييراً، فتُقارن القيم بعد توحيدها.
+     *
+     * @return array<int, string>
+     */
+    private function changedFields(Contact $contact): array
+    {
+        $names = [
+            'first_name' => 'first_name',
+            'last_name' => 'last_name',
+            'email' => 'email',
+            'phone' => 'phone',
+            'avatar' => 'avatar',
+            'address' => 'address',
+            'metadata' => 'fields',
+            'is_blocked' => 'is_blocked',
+        ];
+
+        $changed = [];
+        foreach ($names as $column => $name) {
+            if (!$contact->isDirty($column)) {
+                continue;
+            }
+
+            $before = $contact->getRawOriginal($column);
+            $after = $contact->getAttributes()[$column] ?? null;
+
+            $same = match ($column) {
+                'is_blocked' => (bool) $before === (bool) $after,
+                'address', 'metadata' => json_decode((string) $before, true) == json_decode((string) $after, true),
+                default => trim((string) $before) === trim((string) $after),
+            };
+
+            if (!$same) {
+                $changed[] = $name;
+            }
+        }
+
+        return $changed;
+    }
+
+    /** @param array{attached: array, detached: array, updated: array} $result */
+    private function syncChangedAnything(array $result): bool
+    {
+        return $result['attached'] !== [] || $result['detached'] !== [] || $result['updated'] !== [];
     }
 
     public function delete($uuids){
