@@ -4,6 +4,8 @@ import { createApp, h, watchEffect } from 'vue'
 import { createI18n } from 'vue-i18n'
 import VueTelInput from 'vue-tel-input'
 import VueApexCharts from 'vue3-apexcharts'
+// يسجّل مستمع زرّ الرجوع قبل أي صفحة (انظر الملف).
+import './Composables/chatListHistoryRestore'
 
 const I18N_CACHE_KEY = 'mnjuz_i18n_bootstrap';
 const I18N_TRANSLATIONS_PREFIX = 'mnjuz_i18n_translations_';

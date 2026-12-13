@@ -54,6 +54,45 @@ function currentAuthHeaders() {
     return headers;
 }
 
+/**
+ * عودة الاتصال اللحظي بعد انقطاعه.
+ *
+ * قفل الهاتف أو تبديل الشبكة يقطع اتصال Pusher. ما يُبثّ أثناء الانقطاع لا
+ * يُعاد إرساله، فالمحادثات والرسائل التي وصلت وقتها لا تظهر حتى إعادة تحميل
+ * الصفحة. الصفحة تطلب ما فاتها حين ينجح الاشتراك في القناة من جديد.
+ *
+ * الإشارة نجاح الاشتراك لا عودة الاتصال: بعد عودته تمرّ القناة بطلب
+ * /broadcasting/auth قبل أن تستقبل، وما يُبثّ في هذه الفترة يضيع لو طُلبت
+ * القائمة قبلها.
+ *
+ * أوّل اشتراك ليس عودة: ما في الصفحة وصل للتوّ.
+ *
+ * @returns {{ subscribed: () => void, onResubscribe: (handler: () => void) => () => void }}
+ */
+export function createResubscribeNotifier() {
+    let subscribedBefore = false;
+    const handlers = new Set();
+
+    return {
+        subscribed() {
+            if (subscribedBefore) {
+                handlers.forEach((handler) => {
+                    try {
+                        handler();
+                    } catch (error) {
+                        console.warn('[Echo resubscribe handler]', error);
+                    }
+                });
+            }
+            subscribedBefore = true;
+        },
+        onResubscribe(handler) {
+            handlers.add(handler);
+            return () => handlers.delete(handler);
+        },
+    };
+}
+
 /** قنوات مشتركة: اسم القناة → { channel, handlers } — اشتراك فيزيائي واحد = طلب auth واحد */
 const sharedChannelEntries = new Map();
 
@@ -194,9 +233,11 @@ export function getOrJoinChatChannel(organizationId, userId, broadcast) {
         sharedChannelEntries.delete(staleName);
     }
 
+    // here يُستدعى مع كل نجاح للاشتراك، ومنه بعد عودة الاتصال.
+    const resubscribe = createResubscribeNotifier();
     const channel = echo
         .join(name)
-        .here(() => {})
+        .here(() => resubscribe.subscribed())
         .joining(() => {})
         .leaving(() => {})
         // قناة حضور: الاشتراك يمرّ بـ/broadcasting/auth. ابتلاع خطئه كان يخفي
@@ -233,7 +274,7 @@ export function getOrJoinChatChannel(organizationId, userId, broadcast) {
     // زميل بدأ يكتب ردّاً في المحادثة أو توقّف («منع ردّين في الوقت نفسه»).
     channel.listen('ConversationReplyLockChanged', fanOut(replyLockHandlers, '[Echo ConversationReplyLockChanged handler]'));
 
-    const entry = { channel, handlers, contactHandlers, assigneeHandlers, replyLockHandlers };
+    const entry = { channel, handlers, contactHandlers, assigneeHandlers, replyLockHandlers, resubscribe };
     sharedChannelEntries.set(name, entry);
 
     return channelApi(entry);
@@ -244,6 +285,7 @@ export function getOrJoinChatChannel(organizationId, userId, broadcast) {
  * subscribe: رسائل المحادثات. subscribeContactUpdates: تحديثات جهة الاتصال.
  * subscribeAssigneeUpdates: من يحمل المحادثة.
  * subscribeReplyLockUpdates: من يكتب ردّاً في المحادثة الآن.
+ * onResubscribe: نجح الاشتراك من جديد بعد انقطاع، فما بُثّ أثناءه فات.
  */
 function channelApi(entry) {
     return {
@@ -262,6 +304,9 @@ function channelApi(entry) {
         subscribeReplyLockUpdates(handler) {
             entry.replyLockHandlers.add(handler);
             return () => entry.replyLockHandlers.delete(handler);
+        },
+        onResubscribe(handler) {
+            return entry.resubscribe.onResubscribe(handler);
         },
     };
 }
