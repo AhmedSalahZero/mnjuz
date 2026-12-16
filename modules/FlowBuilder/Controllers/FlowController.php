@@ -160,7 +160,8 @@ class FlowController extends BaseController
 
         return response()->json([
             'services' => array_map(fn ($s) => ['id' => (string) $s['id'], 'name' => (string) $s['name']], $options['services']),
-            'required_fields' => $options['fields'] !== [] || $options['blocked'],
+            // حقول إلزامية لا يسألها المسار من واتساب.
+            'required_fields' => $options['blocked'] || !\App\Services\Lumora\LumoraFlowAction::canAsk($options['fields']),
         ]);
     }
 

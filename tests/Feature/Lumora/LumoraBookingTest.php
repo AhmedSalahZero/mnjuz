@@ -53,7 +53,8 @@ class LumoraBookingTest extends LumoraTestCase
     public function test_the_options_show_bookable_services_their_employees_and_required_fields(): void
     {
         $this->services[] = ['booking_unit' => ['id' => 'room'], 'id' => 'stay'] + $this->service('stay', 'شاليه', 500);
-        $this->services[] = ['employee_ids' => [], 'id' => 'ticket'] + $this->service('ticket', 'تذكرة', 50);
+        // بلا موظف مربوط تظهر: لامورا تعرض لها مواعيد وتقبل الحجز (قص شعر في فرع جدة، 2026-12-16).
+        $this->services[] = ['employee_ids' => [], 'id' => 'unlinked'] + $this->service('unlinked', 'قص شعر بلا موظف', 50);
         $this->services[] = ['is_active' => false] + $this->service('off', 'موقوفة', 50);
         $this->customFields = [
             ['id' => 'f1', 'name' => 'لوحة السيارة', 'type' => 'text', 'options' => null, 'allow_multiple' => false, 'is_required' => true, 'is_active' => true, 'is_archived' => false, 'placement' => 'bookings'],
@@ -62,7 +63,7 @@ class LumoraBookingTest extends LumoraTestCase
 
         $this->as($this->owner)->getJson($this->url('booking-options?branch=' . self::BRANCH))->assertOk()
             ->assertJsonPath('state', 'ok')
-            ->assertJsonPath('services.*.id', [self::SERVICE, self::SERVICE_2])
+            ->assertJsonPath('services.*.id', [self::SERVICE, self::SERVICE_2, 'unlinked'])
             ->assertJsonPath('services.0.price', 120)
             ->assertJsonPath('employees.*.id', [self::EMPLOYEE, self::EMPLOYEE_2])
             ->assertJsonPath('fields.*.id', ['f1'])
@@ -159,6 +160,25 @@ class LumoraBookingTest extends LumoraTestCase
     {
         $this->book(['employee' => null, 'services' => [self::SERVICE, self::SERVICE_2]])->assertJsonPath('state', 'booked');
         $this->assertSame(self::EMPLOYEE, json_decode($this->sent()[0]->body(), true)['employee_id']);
+    }
+
+    /** «أي موظف متاح»: المربوط بالخدمة قبل من لا خدمات له، أياً كان ترتيب لامورا. */
+    public function test_any_employee_prefers_one_linked_to_the_service(): void
+    {
+        $this->employees[] = ['id' => 'ahmed', 'name' => 'أحمد', 'title' => null, 'is_active' => true, 'service_ids' => []];
+        $this->times = [['time' => '17:00', 'start_at' => '2026-12-03T17:00:00+03:00', 'employee_ids' => ['ahmed', self::EMPLOYEE]]];
+
+        $this->book(['employee' => null, 'services' => [self::SERVICE_2]])->assertJsonPath('state', 'booked');
+        $this->assertSame(self::EMPLOYEE, json_decode($this->sent()[0]->body(), true)['employee_id']);
+    }
+
+    /** لامورا ترفض خانات غير مقبولة كقائمة أسماء: لا تُحفظ أرقامها كأنها خانات. */
+    public function test_a_list_of_unknown_fields_is_not_saved_as_refused_fields(): void
+    {
+        $this->when('POST', '/bookings', fn () => $this->error(422, 'unknown_fields', ['fields' => ['notes']]));
+
+        $this->book()->assertJsonPath('state', 'refused')->assertJsonPath('refused', []);
+        $this->assertNull(LumoraBookingAttempt::sole()->result);
     }
 
     public function test_any_employee_with_a_taken_time_is_slot_taken(): void

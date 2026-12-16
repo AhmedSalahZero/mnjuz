@@ -102,7 +102,7 @@
                 {{ $t('Choose 1 to {max} services for the booking.', { max: LUMORA_MAX_SERVICES }) }}
               </p>
               <p v-if="requiredFields" class="mt-2 text-xs bg-amber-50 text-amber-800 border border-amber-200 rounded-md px-2 py-1.5">
-                {{ $t('This branch has required booking fields. The flow cannot ask them, so bookings from it go to Failed.') }}
+                {{ $t('This branch has required booking fields that cannot be asked on WhatsApp (a file, a location, several choices, or a list of more than 10 options), so bookings from this flow go to Failed.') }}
               </p>
             </template>
 
@@ -195,7 +195,7 @@ const servicesState = ref('idle')
 const requiredFields = ref(false)
 const editForm = reactive({ config: emptyLumoraConfig(), is_active: true })
 // خارج $t: الأقواس عند vue-i18n متغيّرات.
-const placeholders = ['reference', 'date', 'time', 'service'].map((key) => `{lumora_${key}}`).join('  ')
+const placeholders = ['reference', 'date', 'time', 'service', 'total'].map((key) => `{lumora_${key}}`).join('  ')
 const tooMany = computed(() => (editForm.config.service_ids || []).length > LUMORA_MAX_SERVICES)
 
 // تغيير الفرع مرتين بسرعة: ردّ الفرع الأول المتأخر لا يكتب فوق الثاني.

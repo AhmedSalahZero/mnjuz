@@ -1298,7 +1298,7 @@
     "Services the customer chooses from": "Huduma ambazo mteja anachagua",
     "Lumora is not available now. Try again later.": "Lumora haipatikani sasa. Jaribu tena baadaye.",
     "Choose 1 to {max} services for the booking.": "Chagua huduma 1 hadi {max} kwa uhifadhi.",
-    "This branch has required booking fields. The flow cannot ask them, so bookings from it go to Failed.": "Tawi hili lina sehemu za lazima za uhifadhi. Mtiririko hauwezi kuziuliza, kwa hiyo uhifadhi kutoka kwake huenda kwenye Imeshindwa.",
+    "This branch has required booking fields that cannot be asked on WhatsApp (a file, a location, several choices, or a list of more than 10 options), so bookings from this flow go to Failed.": "Tawi hili lina sehemu za lazima za uhifadhi ambazo haziwezi kuulizwa kwenye WhatsApp (faili, mahali, chaguo kadhaa, au orodha yenye chaguo zaidi ya 10), kwa hiyo uhifadhi kutoka kwa mtiririko huu huenda kwenye Imeshindwa.",
     "The customer chooses the employee": "Mteja anachagua mfanyakazi",
     "Intro text (optional)": "Maandishi ya utangulizi (si lazima)",
     "Shown above the first question.": "Huonyeshwa juu ya swali la kwanza.",

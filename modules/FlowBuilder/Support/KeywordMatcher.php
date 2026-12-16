@@ -40,6 +40,14 @@ final class KeywordMatcher
     /**
      * الرسالة كلها كلمةٌ مفتاحية، أو تحوي إحداها كلمةً أو عبارةً كاملة.
      */
+    /** الرسالة كلها كلمة من الكلمات، لا جملة تحويها. */
+    public static function matchesWhole(string $message, ?string $keywords): bool
+    {
+        $text = self::fold(self::normalizeText($message));
+
+        return $text !== '' && collect(self::split($keywords))->contains(fn ($keyword) => self::fold($keyword) === $text);
+    }
+
     public static function matches(string $message, ?string $keywords): bool
     {
         $text = self::fold(self::normalizeText($message));

@@ -1273,7 +1273,7 @@
     "Services the customer chooses from": "Müşterinin seçebileceği hizmetler",
     "Lumora is not available now. Try again later.": "Lumora şu anda kullanılamıyor. Daha sonra tekrar deneyin.",
     "Choose 1 to {max} services for the booking.": "Randevu için 1 ile {max} arasında hizmet seçin.",
-    "This branch has required booking fields. The flow cannot ask them, so bookings from it go to Failed.": "Bu şubede zorunlu randevu alanları var. Akış bunları soramaz, bu yüzden buradan gelen randevular Başarısız çıkışına gider.",
+    "This branch has required booking fields that cannot be asked on WhatsApp (a file, a location, several choices, or a list of more than 10 options), so bookings from this flow go to Failed.": "Bu şubede WhatsApp'ta sorulamayan zorunlu randevu alanları var (dosya, konum, birden fazla seçim veya 10'dan fazla seçenekli liste), bu yüzden bu akıştan gelen randevular Başarısız çıkışına gider.",
     "The customer chooses the employee": "Çalışanı müşteri seçer",
     "Intro text (optional)": "Giriş metni (isteğe bağlı)",
     "Shown above the first question.": "İlk sorunun üstünde gösterilir.",

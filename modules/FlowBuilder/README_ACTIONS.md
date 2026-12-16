@@ -128,9 +128,11 @@ The `FlowExecutionService` has been extended to:
 - **Outputs**: `done` and `failed` (source handles). An output with no edge ends the flow.
 - **How it talks**: one question at a time (list or buttons), and the customer stays on the step while it asks (`flow_user_data.state`). Each question has a number in its row ids (`lf<step>_<index>`), so a tap on an older question is ignored. A typed title also counts. A reply that matches nothing gets the question again once; the second goes to `failed`. A keyword of another flow wins over the question.
 - **Writing to Lumora** runs in `LumoraFlowWriteJob`, not in the message job. The customer gets "one moment" first. An unclear result (timeout) is sent again with the same key after 30, 60 and 120 seconds. After 10 minutes the customer goes to `failed` and staff get a line in the conversation.
+- **Required booking fields** are asked after the time and before "Confirm", one by one: typed (text, URL, email, phone, date as `25/12/1995`, time as `17:30`), a list (select, radio) or two buttons (checkbox, which must be agreed to). A wrong typed answer is asked again, up to 3 tries. Values go in `custom_fields` by field id. If Lumora refuses a field after sending, the fields are read again and the refused ones are asked once more, then the booking is sent again.
+- **Employee**: without "The customer chooses the employee" the booking is sent without `employee_id` and Lumora picks one. If Lumora refuses it because the merchant made the employee required, the customer picks from the employees Lumora shows free at that time, and the booking is sent again once.
 - **A staff reply midway** ends the session as usual. A write that already started still finishes, and the customer gets a short result message; the flow does not continue.
-- **Goes to `failed`**: not WhatsApp, not connected, branch removed, missing permissions, required booking fields in the branch, no upcoming bookings (`reschedule`, `cancel`, `list`), Lumora refused or did not answer.
-- **Values after `done`**: `{lumora_reference}`, `{lumora_date}`, `{lumora_time}`, `{lumora_service}` in the branch time zone.
+- **Goes to `failed`**: not WhatsApp, not connected, branch removed, missing permissions, a required booking field the flow cannot ask (file, location, several choices, a list over 10 options), no upcoming bookings (`reschedule`, `cancel`, `list`), Lumora refused or did not answer.
+- **Values after `done`**: `{lumora_reference}`, `{lumora_date}`, `{lumora_time}`, `{lumora_service}` in the branch time zone, and `{lumora_total}`, the booking total Lumora returns (after its discounts and day prices).
 - **Service**: `App\Services\Lumora\LumoraFlowAction`.
 
 ## Flow Execution Process

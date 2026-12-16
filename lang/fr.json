@@ -1332,7 +1332,7 @@
     "Services the customer chooses from": "Services proposés au client",
     "Lumora is not available now. Try again later.": "Lumora n'est pas disponible pour le moment. Réessayez plus tard.",
     "Choose 1 to {max} services for the booking.": "Choisissez de 1 à {max} services pour la réservation.",
-    "This branch has required booking fields. The flow cannot ask them, so bookings from it go to Failed.": "Cette succursale a des champs de réservation obligatoires. Le flux ne peut pas les demander, donc ses réservations vont vers Échoué.",
+    "This branch has required booking fields that cannot be asked on WhatsApp (a file, a location, several choices, or a list of more than 10 options), so bookings from this flow go to Failed.": "Cette succursale a des champs de réservation obligatoires qui ne peuvent pas être demandés sur WhatsApp (un fichier, une position, plusieurs choix ou une liste de plus de 10 options), donc les réservations de ce flux vont vers Échoué.",
     "The customer chooses the employee": "Le client choisit l'employé",
     "Intro text (optional)": "Texte d'introduction (facultatif)",
     "Shown above the first question.": "Affiché au-dessus de la première question.",
