@@ -178,7 +178,7 @@
         </TableBody>
     </Table>
 
-    <Modal :label="$t('Edit/View Webhook')" :isOpen=isOpenModal>
+    <Modal :label="$t('Edit/View Webhook')" :isOpen=isOpenModal @close="isOpenModal = false">
         <div class="mt-5 grid grid-cols-1 gap-x-6">
             <form @submit.prevent="submitForm()" class="grid gap-x-6 sm:grid-cols-6">
                 <FormInput v-model="form2.url" :error="form2.errors.url" :name="$t('URL')" :type="'text'" :class="'sm:col-span-6'"/>
@@ -199,7 +199,7 @@
         </div>
     </Modal>
 
-    <Modal :label="$t('Test Webhook Notifications')" :isOpen=isOpenTestModal>
+    <Modal :label="$t('Test Webhook Notifications')" :isOpen=isOpenTestModal @close="isOpenTestModal = false">
         <div class="mt-5 grid grid-cols-1 gap-x-6">
             <div>
                 <h4 class="mb-2">Webhook URL</h4>

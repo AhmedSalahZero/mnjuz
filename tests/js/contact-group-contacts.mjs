@@ -255,7 +255,7 @@ try {
 
     // ── الإغلاق ثم الفتح من جديد: بحث فارغ وطلب جديد ──
     await type('عميل')
-    await page.evaluate(() => document.querySelector('[role="dialog"] span.cursor-pointer').click())
+    await page.evaluate(() => document.querySelector('[role="dialog"] button.cursor-pointer').click())
     await settle(400)
     ok((await dialog()) === null, 'close: the dialog closes')
     ok((await requests()).length === 9, 'close: a pending search is dropped')
@@ -270,11 +270,11 @@ try {
     ok(d.text.includes('No contacts in this group') && d.summary === null, 'empty group: says so, without pagination')
 
     // ── ردّ يصل بعد الإغلاق لا يكسر شيئاً ──
-    await page.evaluate(() => document.querySelector('[role="dialog"] span.cursor-pointer').click())
+    await page.evaluate(() => document.querySelector('[role="dialog"] button.cursor-pointer').click())
     await settle(400)
     await click('View contacts')
     await settle()
-    await page.evaluate(() => document.querySelector('[role="dialog"] span.cursor-pointer').click())
+    await page.evaluate(() => document.querySelector('[role="dialog"] button.cursor-pointer').click())
     await settle(400)
     await respond(10, pageOf([contact(9)]))
     await settle()

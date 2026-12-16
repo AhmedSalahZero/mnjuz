@@ -2,6 +2,7 @@
 import { documentPreviewLabel } from '@/Composables/documentPreview'
 import Pagination from '@/Components/Pagination.vue'
 import ChannelIcon from '@/Components/ChannelIcon.vue'
+import RowCategories from '@/Components/ChatComponents/RowCategories.vue'
 import ChannelFilter from '@/Components/ChannelFilter.vue'
 import SortDirectionToggle from '@/Components/SortDirectionToggle.vue'
 import TicketStatusToggle from '@/Components/TicketStatusToggle.vue'
@@ -543,8 +544,8 @@ watch(
 					:class="item.contact.unread_messages > 0 ? 'bg-green-50' : ''"
 					:style="{ height: ROW_HEIGHT_PX + 'px', minHeight: ROW_HEIGHT_PX + 'px' }"
 					@click="(e) => { if (e.ctrlKey || e.metaKey || e.which === 2) return; e.preventDefault(); openChat(item.contact); }">
-					<div class="flex space-x-2 hover:bg-gray-50 overflow-auto cursor-pointer py-3 px-4 h-full">
-						<div class="w-[15%] flex items-center gap-1">
+					<div class="flex gap-2 hover:bg-gray-50 overflow-auto cursor-pointer py-3 px-4 h-full">
+						<div class="shrink-0 flex items-center gap-1">
 							<!--
 								الصورة ومعها شارة المنصّة في ركنها.
 								ومن لا صورة له تحلّ أيقونة منصّته محلّ الحرف
@@ -569,30 +570,18 @@ watch(
 									stroke-linecap="round" stroke-linejoin="round" />
 							</svg>
 						</div>
-						<div class="w-[85%] min-w-0">
-							<div class="flex justify-between items-start gap-2 flex-wrap">
-								<div class="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
-									<h3 class="truncate">{{ item.contact.full_name }}</h3>
-									<div v-if="contactCategoriesEnabled && (item.contact.contact_categories?.length > 0)"
-										class="flex flex-wrap gap-1 items-center">
-										<span v-for="cat in (item.contact.contact_categories || [])"
-											:key="cat.uuid || cat.id"
-											class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium cursor-pointer hover:opacity-90 border"
-											role="button" tabindex="0"
-											@click.stop.prevent="setCategoryFilter($event, cat.uuid || cat.id)"
-											@keydown.enter.prevent="setCategoryFilter($event, cat.uuid || cat.id)"
-											@keydown.space.prevent="setCategoryFilter($event, cat.uuid || cat.id)"
-											:style="{
-												backgroundColor: cat.background_color ?? '#22c55e',
-												color: cat.text_color ?? '#ffffff',
-												borderColor: cat.background_color ?? '#22c55e'
-											}">
-											{{ cat.name }}
-										</span>
-									</div>
+						<div class="flex-1 min-w-0">
+							<div class="flex justify-between items-start gap-2">
+								<div class="min-w-0 flex-1 flex items-center gap-2">
+									<!-- الاسم أولاً، ويبقى للتصنيفات مكان شارة «+N» على الأقلّ. -->
+									<h3 class="truncate"
+										:class="contactCategoriesEnabled && item.contact.contact_categories?.length > 0 ? 'shrink-0 max-w-[calc(100%-2.25rem)]' : ''">{{ item.contact.full_name }}</h3>
+									<RowCategories v-if="contactCategoriesEnabled && (item.contact.contact_categories?.length > 0)"
+										:categories="item.contact.contact_categories"
+										@select="setCategoryFilter" />
 								</div>
 								<span
-									class="self-start text-slate-500 text-xs">{{ formatTime(item.contact?.last_chat?.created_at) }}
+									class="self-start shrink-0 text-slate-500 text-xs">{{ formatTime(item.contact?.last_chat?.created_at) }}
 								</span>
 							</div>
 							<!--

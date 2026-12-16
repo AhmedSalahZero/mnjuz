@@ -39,7 +39,7 @@ function closeModal() {
 }
 </script>
 <template>
-	<Modal :label="$t('Create Organization')" :isOpen=isOpenModal>
+	<Modal :label="$t('Create Organization')" :isOpen=isOpenModal @close="closeModal">
 		<div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
 			<form @submit.prevent="submitForm()" class="gap-y-4 ">
 				<div class="grid grid-cols gap-y-4">

@@ -61,7 +61,7 @@
             <Pagination class="mt-3" :pagination="rows.meta"/>
         </div>
 
-        <Modal :isOpen=isUpdateModal>
+        <Modal :isOpen=isUpdateModal @close="isUpdateModal = false">
             <div class="grid grid-cols-1 gap-x-6 gap-y-4">
                 <div class="bg-slate-50 mx-[-30px] px-6 mt-[-25px] py-4 border-b">
                     <div class="flex items-center gap-x-3">
@@ -91,7 +91,7 @@
             </div>
         </Modal>
 
-        <Modal :isOpen=isOpenUpdateModal>
+        <Modal :isOpen=isOpenUpdateModal @close="isOpenUpdateModal = false">
             <div class="grid grid-cols-1 gap-x-6 gap-y-4">
                 <div class="bg-slate-50 mx-[-30px] px-6 mt-[-25px] py-4 border-b">
                     <div class="flex items-center gap-x-3">

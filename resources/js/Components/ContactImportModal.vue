@@ -164,7 +164,7 @@ const trans = useTrans();
 </script>
 <template>
     <!-- Import Modal-->
-    <Modal :label="modalLabel" :isOpen="isOpenModal">
+    <Modal :label="modalLabel" :isOpen="isOpenModal" @close="closeModal">
         <div v-if="type === 'contact'" class="text-sm text-slate-600 mt-4">{{ $t('Upload a csv/xlsx to import your contact data. For the phone field ensure that you start with the contact\'s country code.') }}</div>
         <div v-else class="text-sm text-slate-600">{{ $t('Upload a csv/xlsx to import your contact groups data.') }}</div>
         <div class="text-sm text-slate-600 underline flex mt-4 mb-6">

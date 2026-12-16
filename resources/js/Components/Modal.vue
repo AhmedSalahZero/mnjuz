@@ -1,5 +1,5 @@
 <script setup>
-    import { ref } from 'vue';
+    import { onBeforeUnmount, onMounted } from 'vue';
     import { TransitionRoot, TransitionChild, Dialog, DialogPanel, DialogTitle } from '@headlessui/vue';
 
     const props = defineProps({
@@ -22,10 +22,29 @@
     function closeModal() {
         emit('close', true);
     }
+
+    // headlessui ترسل close عند Esc وعند الضغط خارج النافذة. نغلق عند Esc فقط،
+    // حتى لا يضيع ما كتبه المستخدم بضغطة خارج النافذة. وheadlessui تختار النافذة العليا.
+    let escapePressed = false;
+
+    function rememberEscape(event) {
+        if (event.key !== 'Escape') return;
+        escapePressed = true;
+        setTimeout(() => { escapePressed = false; });
+    }
+
+    function onDialogClose() {
+        if (!escapePressed) return;
+        escapePressed = false;
+        closeModal();
+    }
+
+    onMounted(() => window.addEventListener('keydown', rememberEscape, true));
+    onBeforeUnmount(() => window.removeEventListener('keydown', rememberEscape, true));
 </script>
 <template>
     <TransitionRoot appear :show="props.isOpen" as="template">
-        <Dialog as="div" class="relative z-10">
+        <Dialog as="div" class="relative z-10" @close="onDialogClose">
             <TransitionChild
                 as="template"
                 enter="duration-300 ease-out"
@@ -60,9 +79,9 @@
                             {{ props.label }}
                         </DialogTitle>
 
-                        <span @click="closeModal" v-if="closeBtn === true" class="bg-slate-100 rounded-full p-1 hover:shadow cursor-pointer">
+                        <button type="button" @click="closeModal" v-if="closeBtn === true" :aria-label="$t('Close')" class="bg-slate-100 rounded-full p-1 hover:shadow cursor-pointer">
                             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round" d="M17 7L7 17M7 7l10 10"/></svg>
-                        </span>
+                        </button>
                     </div>
                     <div class="px-4 pb-4">
                         <slot />

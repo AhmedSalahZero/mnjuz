@@ -1,5 +1,5 @@
 <template>
-    <Modal :label="'Export'" :closeBtn="false" :isOpen="modelValue" @modal-close="$emit('update:modelValue', false)">
+    <Modal :label="'Export'" :closeBtn="false" :isOpen="modelValue" @close="$emit('update:modelValue', false)">
         <div class="mt-5">
             <p class="text-sm text-gray-600 mb-4">{{ $t('Choose the format you want to export your data in:') }}</p>
             

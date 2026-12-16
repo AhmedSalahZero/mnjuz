@@ -957,7 +957,7 @@
     <Modal
       :label="''"
       :isOpen="isModalOpen"
-      :showHeader="false">
+      :showHeader="false" @close="closeModal">
       <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
         <div class="text-center">
           <div

@@ -217,7 +217,7 @@ const trans = useTrans();
         </div>
     </div>
 
-    <Modal :label="'Add Note'" :isOpen="isOpenModal">
+    <Modal :label="'Add Note'" :isOpen="isOpenModal" @close="isOpenModal = false">
         <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
             <form @submit.prevent="submitForm()" class="">
                 <FormTextArea v-model="form.notes" :error="form.errors.note" :name="''" :class="'col-span-2'"/>

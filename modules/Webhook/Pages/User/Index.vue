@@ -29,7 +29,7 @@
             </div>
         </div>
 
-        <Modal :label="$t('Add Webhook')" :isOpen=isOpenModal>
+        <Modal :label="$t('Add Webhook')" :isOpen=isOpenModal @close="isOpenModal = false">
             <div class="mt-5 grid grid-cols-1 gap-x-6">
                 <form @submit.prevent="submitForm()" class="grid gap-x-6 sm:grid-cols-6">
                     <FormInput v-model="form.url" :error="form.errors.url" :name="$t('URL')" :type="'text'" :class="'sm:col-span-6'"/>

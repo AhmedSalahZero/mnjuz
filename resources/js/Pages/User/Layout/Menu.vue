@@ -240,7 +240,7 @@
 			</svg>
 		</Link>
 	</div>
-	<Modal :label="$t('Switch teams')" :isOpen="isLocationSwitchModalOpen">
+	<Modal :label="$t('Switch teams')" :isOpen="isLocationSwitchModalOpen" @close="isLocationSwitchModalOpen = false">
 		<div class="mt-2 grid grid-cols-1 gap-x-6">
 			<div class="pt-3 space-y-2 text-sm">
 				<div v-for="(item, index) in props.organizations" :key="index"

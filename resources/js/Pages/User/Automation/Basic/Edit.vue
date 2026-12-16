@@ -281,7 +281,7 @@
 			</form>
 		</div>
 	</AppLayout>
-	<Modal :label="$t('Select variable')" :isOpen="isModalOpen">
+	<Modal :label="$t('Select variable')" :isOpen="isModalOpen" @close="isModalOpen = false">
 		<div class="flex bg-slate-50 p-2 rounded-md mt-3">
 			<span class="font-light text-sm">{{ $t('Select a placeholder to add to your response. The placeholder will replace itself with the actual data.') }}</span>
 		</div>

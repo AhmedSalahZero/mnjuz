@@ -127,7 +127,7 @@
 			</div>
 		</div>
 	</SettingLayout>
-	<Modal :label="$t('Select variable')" :is-open="isVariableModalOpen">
+	<Modal :label="$t('Select variable')" :is-open="isVariableModalOpen" @close="isVariableModalOpen = false">
 		<div class="flex bg-slate-50 p-2 rounded-md mt-3">
 			<span class="font-light text-sm">{{ $t('working_hours_variable_modal_intro') }}</span>
 		</div>

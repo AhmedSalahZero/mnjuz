@@ -60,7 +60,7 @@
     onMounted(getRow);
 </script>
 <template>
-    <Modal :label="'Edit Paystack Configuration'" :isOpen=modelValue>
+    <Modal :label="'Edit Paystack Configuration'" :isOpen=modelValue @close="onClose">
         <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
             <form @submit.prevent="submitForm()" class="">
 

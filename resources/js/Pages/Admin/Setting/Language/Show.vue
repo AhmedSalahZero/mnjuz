@@ -22,7 +22,7 @@
 		<!-- Table Component-->
 		<LangTranslationsTable :rows="props.rows" :filters="props.filters" :language="props.language" />
 		<!-- Import Modal-->
-		<Modal :label="$t('Bulk Edit')" :isOpen=isOpenModal>
+		<Modal :label="$t('Bulk Edit')" :isOpen=isOpenModal @close="isOpenModal = false">
 			<ol class="list-decimal ml-4 mt-2 space-y-0 text-sm">
 				<li class="mb-0">
 					<span

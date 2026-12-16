@@ -635,7 +635,7 @@
   </div>
   <Toaster :class="toastClass"/>
 
-  <Modal :label="$t('Update Flow Details')" :isOpen=isOpenFormModal>
+  <Modal :label="$t('Update Flow Details')" :isOpen=isOpenFormModal @close="isOpenFormModal = false">
       <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
           <form @submit.prevent="submitForm()" class="grid gap-x-6 gap-y-4 sm:grid-cols-6">
               <FormInput v-model="form.name" :error="form.errors.name" :name="$t('Name')" :type="'text'" :class="'sm:col-span-6'"/>

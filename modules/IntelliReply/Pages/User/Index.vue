@@ -126,7 +126,7 @@
             </div>
         </div>
 
-        <Modal :label="$t('AI Assistant Setup')" :isOpen=isOpenFormModal>
+        <Modal :label="$t('AI Assistant Setup')" :isOpen=isOpenFormModal @close="isOpenFormModal = false; !settings?.ai?.api_key_is_set && (form2.active = false)">
             <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
                 <form @submit.prevent="submitForm2()" class="grid gap-x-6 gap-y-4 sm:grid-cols-6">
                     <FormInput v-if="getValueByKey('enable_api_key_input') == 1" v-model="form2.api_key" :error="form2.errors.api_key" :name="$t('OpenAI API Key')" :type="'password'" :placeholder="settings?.ai?.api_key_is_set ? '•••••••••• ' + $t('Leave blank to keep current value') : ''" :class="'sm:col-span-6'"/>

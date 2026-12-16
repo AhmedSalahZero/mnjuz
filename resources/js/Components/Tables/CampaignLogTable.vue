@@ -206,7 +206,7 @@ const getErrorMessage = (details) => {
 			</TableBodyRow>
 		</TableBody>
 	</Table>
-	<Modal :label="$t('Message info')" :isOpen="isOpenModal">
+	<Modal :label="$t('Message info')" :isOpen="isOpenModal" @close="isOpenModal = false">
 		<div class="max-w-md w-full space-y-8">
 			<div class="mt-8 space-y-2">
 				<div v-if="messageStatus === 'success'" v-for="(log, index) in logs" class="text-sm border-b pb-2">
@@ -267,7 +267,7 @@ const getErrorMessage = (details) => {
 			</div>
 		</div>
 	</Modal>
-	<Modal :label="$t('Retry attempts')" :isOpen="isAttemptsModalOpen">
+	<Modal :label="$t('Retry attempts')" :isOpen="isAttemptsModalOpen" @close="isAttemptsModalOpen = false">
 		<div class="max-w-2xl w-full">
 			<div v-if="selectedAttempts.length" class="space-y-2 max-h-96 overflow-y-auto pr-1">
 				<div v-for="attempt in selectedAttempts" :key="attempt.id" class="border rounded-md p-3 text-sm">

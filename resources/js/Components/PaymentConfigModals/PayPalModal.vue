@@ -69,7 +69,7 @@
     onMounted(getRow);
 </script>
 <template>
-    <Modal :label="$t('Edit PayPal configuration')" :isOpen=modelValue>
+    <Modal :label="$t('Edit PayPal configuration')" :isOpen=modelValue @close="onClose">
         <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
             <form @submit.prevent="submitForm()" class="">
 

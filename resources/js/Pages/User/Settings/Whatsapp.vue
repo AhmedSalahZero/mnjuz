@@ -205,7 +205,7 @@
             </div>
         </div>
 
-        <Modal :label="$t('Whatsapp API config')" :isOpen=isOpenFormModal>
+        <Modal :label="$t('Whatsapp API config')" :isOpen=isOpenFormModal @close="isOpenFormModal = false">
             <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
                 <form @submit.prevent="submitForm()" class="grid gap-x-6 gap-y-4 sm:grid-cols-6">
 
@@ -228,7 +228,7 @@
             </div>
         </Modal>
 
-        <Modal v-if="settings?.whatsapp && settings?.whatsapp?.is_embedded_signup === 0" :label="$t('Whatsapp API config')" :isOpen=isOpenForm2Modal>
+        <Modal v-if="settings?.whatsapp && settings?.whatsapp?.is_embedded_signup === 0" :label="$t('Whatsapp API config')" :isOpen=isOpenForm2Modal @close="isOpenForm2Modal = false">
             <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
                 <form @submit.prevent="submitForm3()" class="grid gap-x-6 gap-y-4 sm:grid-cols-6">
                     <FormInput v-model="form3.access_token" :error="form3.errors.access_token" :name="$t('Access token')" :type="'text'" :placeholder="settings?.whatsapp?.access_token_is_set ? '•••••••••• ' + $t('Leave blank to keep current value') : ''" :class="'sm:col-span-6'"/>

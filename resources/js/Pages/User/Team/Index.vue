@@ -17,7 +17,7 @@
             <TeamTable :rows="props.rows" :filters="props.filters" :showTrashed="props.showTrashed" @edit="openModal"/>
         </div>
 
-        <Modal :label="label" :isOpen=isOpenFormModal>
+        <Modal :label="label" :isOpen=isOpenFormModal @close="isOpenFormModal = false">
             <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
                 <form @submit.prevent="submitForm()" class="grid gap-x-6 gap-y-4 sm:grid-cols-6">
                     <FormInput v-model="form.email" :error="form.errors.email" :name="$t('Email')" :type="'email'" :class="'sm:col-span-6'" :disabled="formMethod === 'put' ? true : false"/>

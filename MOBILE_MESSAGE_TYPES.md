@@ -1,100 +1,100 @@
-# رسائل الشات — الأعمدة وقيمها لتطبيق الموبايل
+# Chat messages: columns and values for the mobile app
 
-## 0) أي قناة يتكلّم عنها هذا التقرير؟
+## 0) Which channel does this report cover?
 
-| القناة | ماذا تحمل | هل هي موضوع هذا التقرير؟ |
+| Channel | What it carries | Is it covered in this report? |
 |---|---|---|
-| `GET /api/v1/list-messages-from-uuid-to-end` (و v2) | الرسالة كاملة | ✅ |
-| **Pusher** — `NewChatEvent` على `chats.ch{orgId}.{userId}` | نفس الرسالة كاملة | ✅ |
-| **Firebase (FCM)** — إشعار الجوال | عنوان + نصّ + معرّفات فقط | ❌ (انظر آخر التقرير، القسم 8) |
+| `GET /api/v1/list-messages-from-uuid-to-end` (and v2) | The full message | ✅ |
+| **Pusher**: `NewChatEvent` on `chats.ch{orgId}.{userId}` | The same full message | ✅ |
+| **Firebase (FCM)**: mobile notification | Title + text + IDs only | ❌ (see the end of the report, section 8) |
 
-كل الأمثلة في هذا التقرير هي **`value` الرسالة** كما تصل من REST ومن Pusher.
-تحقّقنا من تطابق المسارين: `ApiController::formatChatValue` (REST) و`ChatBroadcastPayloadBuilder::buildMinimalValue` (Pusher) يُخرجان **نفس المفاتيح ونفس القيم** بايتاً ببايت — عدا مفاتيح القناة: كلاهما يحمل `channel` و`channel_identifier`، وPusher وحده يحمل `channel_username` (انظر [MOBILE_CHANNELS_IMPLEMENTATION.md](MOBILE_CHANNELS_IMPLEMENTATION.md)). الفارق الوحيد أن حمولة Pusher قد **تُقلَّص** إن تجاوزت 10KB (تُحذف `contact_full_name` ثم `phone` ثم تُقصّ `logs` ثم `metadata`)، بينما REST لا تُقلَّص أبداً.
+All examples in this report are the **message `value`** as it arrives from REST and from Pusher.
+We checked that both paths match: `ApiController::formatChatValue` (REST) and `ChatBroadcastPayloadBuilder::buildMinimalValue` (Pusher) output **the same keys and the same values**, byte for byte. The only exception is the channel keys: both carry `channel` and `channel_identifier`, and only Pusher carries `channel_username` (see [MOBILE_CHANNELS_IMPLEMENTATION.md](MOBILE_CHANNELS_IMPLEMENTATION.md)). The only other difference is that the Pusher payload may be **shrunk** if it goes over 10KB (`contact_full_name` is removed, then `phone`, then `logs` is cut, then `metadata`). REST is never shrunk.
 
-**إشعار Firebase ليس رسالة** — لا يحمل `metadata` ولا `media` ولا `id` الرسالة. لا تبنِ عليه فقاعة؛ استخدمه لإيقاظ التطبيق ثم اقرأ الرسالة من REST أو Pusher.
+**The Firebase notification is not a message.** It has no `metadata`, no `media` and no message `id`. Do not build a bubble from it. Use it to wake the app, then read the message from REST or Pusher.
 
 ---
 
-## 1) الغلاف
+## 1) The wrapper
 
-**REST:** `data[]` عنصر لكل جهة اتصال:
+**REST:** `data[]` has one item per contact:
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `contact_id` | int | لا |
-| `last_inbound_chat_created_at` | `"2026-08-24 10:00:00"` | **نعم** |
-| `is_blocked` | bool | نعم |
-| `ticket_status` | `open` / `pending` / `closed` | **نعم** (لا تذكرة) |
-| `ticket_assigned_to` | int (user id) | **نعم** |
-| `unread_messages_count` | int | لا |
-| `contact_categories` | `[{id, name, background_color, text_color}]` | لا (قد تكون `[]`) |
-| `messages` | `[{type, value}]` | لا |
-| `pagination` | `{page, per_page, total_contacts, last_page}` | **يغيب كلياً** بدون `per_page` |
+| `contact_id` | int | No |
+| `last_inbound_chat_created_at` | `"2026-08-24 10:00:00"` | **Yes** |
+| `is_blocked` | bool | Yes |
+| `ticket_status` | `open` / `pending` / `closed` | **Yes** (no ticket) |
+| `ticket_assigned_to` | int (user id) | **Yes** |
+| `unread_messages_count` | int | No |
+| `contact_categories` | `[{id, name, background_color, text_color}]` | No (may be `[]`) |
+| `messages` | `[{type, value}]` | No |
+| `pagination` | `{page, per_page, total_contacts, last_page}` | **Missing entirely** without `per_page` |
 
-`messages[i].type` = `chat` أو `ticket` أو `notes`. **الرسالة الفعلية = `chat` فقط**، وباقي هذا التقرير عنها.
+`messages[i].type` = `chat` or `ticket` or `notes`. **The real message is `chat` only**, and the rest of this report is about it.
 
 **Pusher:** `{ "chat": [ { "type": "chat", "value": {...}, "tempMessageId": "..." } ] }`
-قد يصل بدون مصفوفة: `{ "chat": { "type": "chat", "value": {...} } }`. `tempMessageId` يظهر عند الإرسال من التطبيق فقط.
+It may arrive without an array: `{ "chat": { "type": "chat", "value": {...} } }`. `tempMessageId` only appears when the message is sent from the app.
 
 ---
 
-## 2) أعمدة `value` — مشتركة لكل الأنواع
+## 2) `value` columns shared by all types
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `id` | int — معرّف الرسالة | لا |
-| `uuid` | string — معرّف الرسالة عندنا، أو `msg_uuid` المرسل من التطبيق إن أُرسل | لا (العمود NOT NULL) |
-| `contact_uuid` | string | نعم |
-| `contact_id` | int | نعم |
-| `is_new_contact` | bool — دائماً `false` في REST | لا |
-| `phone` | `"9665XXXXXXX"` | **نعم** (يُحذف عند ضغط حجم Pusher، و`null` دائماً لجهات القنوات الأخرى) |
-| `formatted_phone_number` | `"+966 5X XXX XXXX"` | **نعم** (نفس السبب) |
-| `contact_full_name` | string ≤120 بايت | **نعم** |
-| `organization_id` | int | نادراً |
-| `latest_chat_created_at` | datetime | نعم |
-| `is_blocked` / `is_favorite` | **يصل `0` / `1` كأرقام لا `true`/`false`** | نعم |
-| `unread_messages_count` | int | لا |
-| `created_at` | `"2026-08-24 10:00:04"` | نادراً |
-| `deleted_at` | datetime — غير null ⇒ الرسالة محذوفة | **نعم غالباً** |
-| `metadata` | **string JSON** (محتوى الرسالة) | **نعم** (قد يصل `"{}"` أو `null` عند الضغط) |
-| `type` | `inbound` / `outbound` — **اتجاه لا نوع** | لا |
-| `wam_id` | `"wamid.…"` | نعم |
-| `channel` | `whatsapp` · `telegram` · `messenger` · `instagram` · `tiktok` · `webchat` | لا (القديم `whatsapp`). في v2 قناة الرسالة — كانت `whatsapp` دائماً قبل ١٦ نوفمبر |
-| `channel_identifier` | معرّف العميل لدى المنصّة — v1 وPusher فقط | **نعم** (`null` لواتساب) |
-| `status` | `accepted` · `sent` · `delivered` · `read` · `failed` فقط | **نعم** (أي قيمة أخرى تُحوَّل null، و`played` ⇒ `delivered`) |
-| `media` | object (جدول 3) | **نعم** |
-| `logs` | array (جدول 4) | لا (قد تكون `[]`) |
-| `user` | `{"full_name": "..."}` — المُرسِل | **نعم** (دائماً null في الوارد) |
+| `id` | int, the message ID | No |
+| `uuid` | string, our message ID, or the `msg_uuid` the app sent if it sent one | No (the column is NOT NULL) |
+| `contact_uuid` | string | Yes |
+| `contact_id` | int | Yes |
+| `is_new_contact` | bool, always `false` in REST | No |
+| `phone` | `"9665XXXXXXX"` | **Yes** (removed when Pusher shrinks the payload, and always `null` for contacts from other channels) |
+| `formatted_phone_number` | `"+966 5X XXX XXXX"` | **Yes** (same reason) |
+| `contact_full_name` | string ≤120 bytes | **Yes** |
+| `organization_id` | int | Rarely |
+| `latest_chat_created_at` | datetime | Yes |
+| `is_blocked` / `is_favorite` | **Arrives as the numbers `0` / `1`, not `true`/`false`** | Yes |
+| `unread_messages_count` | int | No |
+| `created_at` | `"2026-08-24 10:00:04"` | Rarely |
+| `deleted_at` | datetime. Not null ⇒ the message was deleted | **Yes, usually** |
+| `metadata` | **JSON string** (the message content) | **Yes** (may arrive as `"{}"` or `null` when shrunk) |
+| `type` | `inbound` / `outbound`. **A direction, not a type** | No |
+| `wam_id` | `"wamid.…"` | Yes |
+| `channel` | `whatsapp` · `telegram` · `messenger` · `instagram` · `tiktok` · `webchat` | No (old rows: `whatsapp`). In v2 this is the message channel. It was always `whatsapp` before November 16 |
+| `channel_identifier` | The customer's ID on the platform. v1 and Pusher only | **Yes** (`null` for WhatsApp) |
+| `status` | `accepted` · `sent` · `delivered` · `read` · `failed` only | **Yes** (any other value becomes null, and `played` ⇒ `delivered`) |
+| `media` | object (table 3) | **Yes** |
+| `logs` | array (table 4) | No (may be `[]`) |
+| `user` | `{"full_name": "..."}`, the sender | **Yes** (always null for inbound) |
 
-> `user.full_name` هو الحقل الوحيد. `first_name` / `last_name` لم يعودا يخرجان، وقد يصل `""`.
+> `user.full_name` is the only field. `first_name` / `last_name` are no longer sent, and it may arrive as `""`.
 
-في **v2** حقول جهة الاتصال (`contact_uuid`, `contact_id`, `phone`, `formatted_phone_number`, `contact_full_name`, `is_blocked`, `is_favorite`, `unread_messages_count`, `latest_chat_created_at`, `is_new_contact`, `organization_id`) لا تتكرّر داخل الرسالة — تأتي مرة واحدة في كائن `contact`، ومعها منذ ١٦ نوفمبر `channel` و`channel_identifier` و`channel_username` و`messaging_window_hours`.
+In **v2** the contact fields (`contact_uuid`, `contact_id`, `phone`, `formatted_phone_number`, `contact_full_name`, `is_blocked`, `is_favorite`, `unread_messages_count`, `latest_chat_created_at`, `is_new_contact`, `organization_id`) are not repeated inside the message. They come once in a `contact` object, and since November 16 that object also has `channel`, `channel_identifier`, `channel_username` and `messaging_window_hours`.
 
 ---
 
-## 3) `value.media` — للأنواع image/video/audio/document/sticker فقط
+## 3) `value.media`: for image/video/audio/document/sticker types only
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `type` | MIME: `image/jpeg` · `video/mp4` · `audio/ogg` · `application/pdf` | نعم |
-| `size` | بايت — **قد يصل string لا int** | نعم |
-| `path` | رابط كامل، مقصوص لـ200 بايت | نعم / قد يكون `""` |
-| `name` | اسم الملف، مقصوص لـ80 بايت — غالباً `"N/A"` في الوارد | نعم |
+| `type` | MIME: `image/jpeg` · `video/mp4` · `audio/ogg` · `application/pdf` | Yes |
+| `size` | Bytes. **May arrive as a string, not an int** | Yes |
+| `path` | Full URL, cut to 200 bytes | Yes / may be `""` |
+| `name` | File name, cut to 80 bytes. Usually `"N/A"` for inbound | Yes |
 
-`media == null` أو `path` فارغ ⇒ اعرض «المحتوى غير متاح».
+`media == null` or empty `path` ⇒ show "Content not available".
 
 ---
 
-## 4) `value.logs` — آخر 6 (أو 2 عند ضغط Pusher)
+## 4) `value.logs`: the last 6 (or 2 when Pusher shrinks the payload)
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `logs[i].metadata` | **string JSON** يحوي `status` / `errors` / `id` فقط | لا |
+| `logs[i].metadata` | **JSON string** with only `status` / `errors` / `id` | No |
 
 ---
 
 
-**مثال كامل — رسالة صادرة مقروءة بثلاثة سجلات حالة:**
+**Full example: an outbound message that was read, with three status logs:**
 
 ```json
 {
@@ -109,11 +109,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:15:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"text\",\"text\":{\"body\":\"وعليكم السلام، تفضّل كيف أقدر أساعدك؟\"}}",
+  "metadata": "{\"type\":\"text\",\"text\":{\"body\":\"Hello, how can I help you?\"}}",
   "type": "outbound",
   "wam_id": "wamid.SEED.841936A668FF",
   "status": "read",
@@ -130,37 +130,37 @@
     }
   ],
   "user": {
-    "full_name": "غاليه الدوسري"
+    "full_name": "Sarah Ahmed"
   }
 }
 ```
 
-## 5) `metadata` حسب النوع
+## 5) `metadata` by type
 
-`metadata` نص JSON. بعد فكّه: `metadata.type` هو نوع المحتوى، والكتلة الداخلية `metadata[type]` **قد تكون `null`** (الخادم يحوّل الفارغ إلى null صراحةً).
+`metadata` is a JSON string. After you decode it, `metadata.type` is the content type, and the inner block `metadata[type]` **may be `null`** (the server turns empty into null on purpose).
 
-> كل «مثال كامل» أدناه هو **مخرَج حقيقي** من نفس الكود الذي يبني رد الـAPI والبثّ (`ChatBroadcastPayloadBuilder`)، مأخوذ من محادثة الاختبار في القسم 7 — منسوخ كما هو بلا تحرير. لاحظ أن `metadata` فيه **نصّ** لا object.
+> Every "Full example" below is **real output** from the same code that builds the API response and the broadcast (`ChatBroadcastPayloadBuilder`), taken from the test chat in section 7. It is copied as is, without edits, except that the sample text values (names, message text, captions) are shown in English here. Note that `metadata` in it is a **string**, not an object.
 
 ### 5.1 `text`
 
 ```json
-{"type":"text","text":{"body":"مرحباً"}}
+{"type":"text","text":{"body":"Hello"}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `text` | object | نعم |
-| `text.body` | نصّ الرسالة | نعم |
-| `text.footer` | نصّ تذييل القالب | نعم غالباً |
-| `header.text` | عنوان القالب | نعم غالباً |
-| `buttons` | `[{type,text,value,parameters}]` أزرار قالب صادر | نعم (غائب غالباً) |
-| `buttons[i].type` | `URL` · `QUICK_REPLY` · `PHONE_NUMBER` · `COPY_CODE` | نعم |
-| `buttons[i].text` | نصّ الزر | نعم |
-| `buttons[i].value` | الرابط/الرقم/الكود | نعم |
-| `location_request` | `true` = رسالة «شاركنا موقعك» | نعم (غائب غالباً) |
+| `text` | object | Yes |
+| `text.body` | The message text | Yes |
+| `text.footer` | Template footer text | Yes, usually |
+| `header.text` | Template header | Yes, usually |
+| `buttons` | `[{type,text,value,parameters}]` buttons of an outbound template | Yes (usually missing) |
+| `buttons[i].type` | `URL` · `QUICK_REPLY` · `PHONE_NUMBER` · `COPY_CODE` | Yes |
+| `buttons[i].text` | Button text | Yes |
+| `buttons[i].value` | The URL/number/code | Yes |
+| `location_request` | `true` = a "Please share your location so we can reach you accurately." message | Yes (usually missing) |
 
 
-**مثال كامل — نصّ وارد:**
+**Full example: inbound text:**
 
 ```json
 {
@@ -175,11 +175,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:13:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"text\",\"text\":{\"body\":\"السلام عليكم، عندي استفسار عن الطلب.\"}}",
+  "metadata": "{\"type\":\"text\",\"text\":{\"body\":\"Hello, I have a question about my order.\"}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.58CFDFD716D4",
   "status": "delivered",
@@ -190,7 +190,7 @@
 ```
 
 
-**مثال كامل — قالب صادر بعنوان وأزرار:**
+**Full example: outbound template with a header and buttons:**
 
 ```json
 {
@@ -205,18 +205,18 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:17:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"text\",\"header\":{\"text\":\"تأكيد الطلب\"},\"text\":{\"body\":\"طلبك رقم 12345 قيد التجهيز.\",\"footer\":\"منجز\"},\"buttons\":[{\"type\":\"URL\",\"text\":\"تتبّع الطلب\",\"value\":\"https://example.com/track/12345\"},{\"type\":\"QUICK_REPLY\",\"text\":\"إلغاء الطلب\",\"value\":null},{\"type\":\"PHONE_NUMBER\",\"text\":\"اتصل بنا\",\"value\":\"+966500000001\"},{\"type\":\"COPY_CODE\",\"text\":\"نسخ الكود\",\"value\":\"MNJZ2026\"}]}",
+  "metadata": "{\"type\":\"text\",\"header\":{\"text\":\"Order confirmation\"},\"text\":{\"body\":\"Your order 12345 is being prepared.\",\"footer\":\"Mnjz\"},\"buttons\":[{\"type\":\"URL\",\"text\":\"Track order\",\"value\":\"https://example.com/track/12345\"},{\"type\":\"QUICK_REPLY\",\"text\":\"Cancel order\",\"value\":null},{\"type\":\"PHONE_NUMBER\",\"text\":\"Call us\",\"value\":\"+966500000001\"},{\"type\":\"COPY_CODE\",\"text\":\"Copy code\",\"value\":\"MNJZ2026\"}]}",
   "type": "outbound",
   "wam_id": "wamid.SEED.646555274060",
   "status": "delivered",
   "media": null,
   "logs": [],
   "user": {
-    "full_name": "غاليه الدوسري"
+    "full_name": "Sarah Ahmed"
   }
 }
 ```
@@ -224,20 +224,20 @@
 ### 5.2 `image`
 
 ```json
-{"type":"image","image":{"caption":"الفاتورة"}}
+{"type":"image","image":{"caption":"Invoice"}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `image` | object | نعم |
-| `image.caption` | التعليق — قد يصل `""` أو `"null"` (عاملها فارغة) | **نعم غالباً** |
-| `image.mime_type` | صادر فقط؛ استخدم `media.type` بدله | نعم |
-| `buttons` | نفس جدول text | نعم (غائب غالباً) |
+| `image` | object | Yes |
+| `image.caption` | The caption. May arrive as `""` or `"null"` (treat it as empty) | **Yes, usually** |
+| `image.mime_type` | Outbound only. Use `media.type` instead | Yes |
+| `buttons` | Same as the text table | Yes (usually missing) |
 
-الملف: `value.media.path`.
+The file: `value.media.path`.
 
 
-**مثال كامل — صورة واردة بتعليق:**
+**Full example: inbound image with a caption:**
 
 ```json
 {
@@ -252,11 +252,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:21:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"image\",\"image\":{\"caption\":\"الفاتورة المرفقة\"}}",
+  "metadata": "{\"type\":\"image\",\"image\":{\"caption\":\"Invoice attached\"}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.7964BF61FE2B",
   "status": "delivered",
@@ -277,18 +277,18 @@
 {"type":"video","video":{"caption":null}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `video` | object | نعم |
-| `video.caption` | التعليق | **نعم غالباً** |
-| `buttons` | نفس جدول text | نعم (غائب غالباً) |
-| `transcode_retry_status` | `"retrying"` / `"failed"` — أثناء إعادة الإرسال | نعم (غائب غالباً) |
-| `transcode_retry_count` | `1` | نعم (غائب غالباً) |
+| `video` | object | Yes |
+| `video.caption` | The caption | **Yes, usually** |
+| `buttons` | Same as the text table | Yes (usually missing) |
+| `transcode_retry_status` | `"retrying"` / `"failed"`, while it is being sent again | Yes (usually missing) |
+| `transcode_retry_count` | `1` | Yes (usually missing) |
 
-`retrying` ⇒ اعرض «يُعاد الإرسال» لا «فشل».
+`retrying` ⇒ show "Retrying", not "Failed".
 
 
-**مثال كامل — فيديو وارد:**
+**Full example: inbound video:**
 
 ```json
 {
@@ -303,11 +303,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:27:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"video\",\"video\":{\"caption\":\"شاهد المشكلة في الفيديو\"}}",
+  "metadata": "{\"type\":\"video\",\"video\":{\"caption\":\"See the problem in the video\"}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.27440AD5C9D1",
   "status": "delivered",
@@ -323,7 +323,7 @@
 ```
 
 
-**مثال كامل — فيديو صادر فشل وتُعاد محاولته:**
+**Full example: outbound video that failed and is being retried:**
 
 ```json
 {
@@ -338,7 +338,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:29:48",
   "deleted_at": null,
@@ -358,7 +358,7 @@
     }
   ],
   "user": {
-    "full_name": "غاليه الدوسري"
+    "full_name": "Sarah Ahmed"
   }
 }
 ```
@@ -369,17 +369,17 @@
 {"type":"audio","audio":{"voice":true}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `audio` | object | نعم |
-| `audio.voice` | `true` = ملاحظة صوتية، غيرها = ملف صوتي | **نعم** |
-| `audio.mime_type` | صادر فقط | نعم |
-| `transcript` | تفريغ نصّي — على مستوى `metadata` لا داخل `audio` | نعم (غائب غالباً) |
+| `audio` | object | Yes |
+| `audio.voice` | `true` = voice note, anything else = audio file | **Yes** |
+| `audio.mime_type` | Outbound only | Yes |
+| `transcript` | Text transcript. It is at the `metadata` level, not inside `audio` | Yes (usually missing) |
 
-لا يوجد caption للصوت إطلاقاً.
+Audio never has a caption.
 
 
-**مثال كامل — ملاحظة صوتية واردة:**
+**Full example: inbound voice note:**
 
 ```json
 {
@@ -394,7 +394,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:31:48",
   "deleted_at": null,
@@ -419,17 +419,17 @@
 {"type":"document","document":{"filename":"invoice.pdf"}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `document` | object | نعم |
-| `document.filename` | اسم الملف (وارد) | نعم |
-| `document.caption` | صادر فقط | **نعم دائماً في الوارد** |
-| `document.mime_type` | صادر فقط | نعم |
+| `document` | object | Yes |
+| `document.filename` | File name (inbound) | Yes |
+| `document.caption` | Outbound only | **Yes, always for inbound** |
+| `document.mime_type` | Outbound only | Yes |
 
-الاسم للعرض: `media.name` ثم `document.filename`.
+Name to show: `media.name`, then `document.filename`.
 
 
-**مثال كامل — مستند وارد:**
+**Full example: inbound document:**
 
 ```json
 {
@@ -444,7 +444,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:35:48",
   "deleted_at": null,
@@ -469,14 +469,14 @@
 {"type":"sticker","sticker":null}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `sticker` | **دائماً فارغ عملياً** — لا تقرأ داخله | **نعم (الحالة الطبيعية)** |
+| `sticker` | **Always empty in practice.** Do not read inside it | **Yes (the normal case)** |
 
-المحتوى كله = `media.path` (webp).
+All the content = `media.path` (webp).
 
 
-**مثال كامل — ملصق وارد:**
+**Full example: inbound sticker:**
 
 ```json
 {
@@ -491,7 +491,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:39:48",
   "deleted_at": null,
@@ -516,20 +516,20 @@
 {"type":"location","location":{"latitude":21.485811,"longitude":39.192505}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `location` | object | نادراً نعم |
-| `location.latitude` | رقم — **قد يصل int أو double** | لا (بدونه لا خريطة) |
-| `location.longitude` | رقم | لا |
-| `location.name` | اسم المكان | **نعم غالباً** |
-| `location.address` | العنوان | **نعم غالباً** |
-| `location.url` | رابط خرائط (وارد أحياناً) | **نعم غالباً** |
-| `context.id` | wamid رسالة «طلب الموقع» التي يردّ عليها | نعم (غائب غالباً) |
+| `location` | object | Rarely yes |
+| `location.latitude` | Number. **May arrive as int or double** | No (no map without it) |
+| `location.longitude` | Number | No |
+| `location.name` | Place name | **Yes, usually** |
+| `location.address` | The address | **Yes, usually** |
+| `location.url` | Maps link (sometimes on inbound) | **Yes, usually** |
+| `context.id` | wamid of the "location request" message it replies to | Yes (usually missing) |
 
-لا يوجد `media` لهذا النوع.
+There is no `media` for this type.
 
 
-**مثال كامل — موقع وارد ردّاً على طلب موقع:**
+**Full example: inbound location in reply to a location request:**
 
 ```json
 {
@@ -544,11 +544,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:41:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"location\",\"location\":{\"latitude\":21.485811,\"longitude\":39.192505,\"name\":\"فرع الروضة\",\"address\":\"الروضة، جدة\",\"url\":\"https://maps.google.com/?q=21.485811,39.192505\"},\"context\":{\"id\":\"wamid.SEED.LOCREQ\"}}",
+  "metadata": "{\"type\":\"location\",\"location\":{\"latitude\":21.485811,\"longitude\":39.192505,\"name\":\"Al Rawdah branch\",\"address\":\"Al Rawdah, Jeddah\",\"url\":\"https://maps.google.com/?q=21.485811,39.192505\"},\"context\":{\"id\":\"wamid.SEED.LOCREQ\"}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.1E65D76BC9A0",
   "status": "delivered",
@@ -559,7 +559,7 @@
 ```
 
 
-**مثال كامل — موقع صادر:**
+**Full example: outbound location:**
 
 ```json
 {
@@ -574,7 +574,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:43:48",
   "deleted_at": null,
@@ -585,7 +585,7 @@
   "media": null,
   "logs": [],
   "user": {
-    "full_name": "غاليه الدوسري"
+    "full_name": "Sarah Ahmed"
   }
 }
 ```
@@ -593,24 +593,24 @@
 ### 5.8 `contacts`
 
 ```json
-{"type":"contacts","contacts":[{"name":{"formatted_name":"محمد أحمد"},"phones":[{"phone":"+9665X","wa_id":"9665X","type":"CELL"}]}]}
+{"type":"contacts","contacts":[{"name":{"formatted_name":"Mohammed Ahmed"},"phones":[{"phone":"+9665X","wa_id":"9665X","type":"CELL"}]}]}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `contacts` | array (قد تحوي أكثر من جهة) | **نعم** (`null` أو `[]`) |
-| `contacts[i].name.formatted_name` | الاسم الجاهز | نعم |
-| `contacts[i].name.first_name` / `last_name` | الاحتياطي | نعم |
-| `contacts[i].phones[j].phone` | الرقم | نعم |
-| `contacts[i].phones[j].wa_id` | رقم واتساب بلا `+` | نعم |
-| `contacts[i].phones[j].type` | `CELL` / `WORK` | نعم |
-| `contacts[i].emails[j].email` | البريد | نعم |
-| `contacts[i].org.company` | الشركة | نعم |
-| `contacts[i].addresses` / `urls` / `birthday` | كما وصلت | نعم |
-| `vcard` | **محذوف — لا يصل** | — |
+| `contacts` | array (may hold more than one contact) | **Yes** (`null` or `[]`) |
+| `contacts[i].name.formatted_name` | The ready-made name | Yes |
+| `contacts[i].name.first_name` / `last_name` | The fallback | Yes |
+| `contacts[i].phones[j].phone` | The number | Yes |
+| `contacts[i].phones[j].wa_id` | WhatsApp number without `+` | Yes |
+| `contacts[i].phones[j].type` | `CELL` / `WORK` | Yes |
+| `contacts[i].emails[j].email` | The email | Yes |
+| `contacts[i].org.company` | The company | Yes |
+| `contacts[i].addresses` / `urls` / `birthday` | As received | Yes |
+| `vcard` | **Removed. It is not sent** | — |
 
 
-**مثال كامل — مشاركة جهتَي اتصال:**
+**Full example: sharing two contacts:**
 
 ```json
 {
@@ -625,11 +625,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:45:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"contacts\",\"contacts\":[{\"name\":{\"formatted_name\":\"محمد أحمد\",\"first_name\":\"محمد\",\"last_name\":\"أحمد\",\"middle_name\":null,\"prefix\":null,\"suffix\":null},\"phones\":[{\"phone\":\"+966551112233\",\"wa_id\":\"966551112233\",\"type\":\"CELL\"}],\"emails\":[{\"email\":\"m@example.com\",\"type\":\"WORK\"}],\"org\":{\"company\":\"شركة النور\",\"department\":null,\"title\":null},\"addresses\":[],\"urls\":[],\"birthday\":null},{\"name\":{\"first_name\":\"سالم\",\"last_name\":null},\"phones\":[{\"wa_id\":\"966554445566\"}]}]}",
+  "metadata": "{\"type\":\"contacts\",\"contacts\":[{\"name\":{\"formatted_name\":\"Mohammed Ahmed\",\"first_name\":\"Mohammed\",\"last_name\":\"Ahmed\",\"middle_name\":null,\"prefix\":null,\"suffix\":null},\"phones\":[{\"phone\":\"+966551112233\",\"wa_id\":\"966551112233\",\"type\":\"CELL\"}],\"emails\":[{\"email\":\"m@example.com\",\"type\":\"WORK\"}],\"org\":{\"company\":\"Al Noor Company\",\"department\":null,\"title\":null},\"addresses\":[],\"urls\":[],\"birthday\":null},{\"name\":{\"first_name\":\"Salem\",\"last_name\":null},\"phones\":[{\"wa_id\":\"966554445566\"}]}]}",
   "type": "inbound",
   "wam_id": "wamid.SEED.F50D9B8CDC8D",
   "status": "delivered",
@@ -639,26 +639,26 @@
 }
 ```
 
-### 5.9 `interactive` — وارد فقط (ردّ العميل على زر/قائمة)
+### 5.9 `interactive`: inbound only (the customer's reply to a button/list)
 
 ```json
-{"type":"interactive","interactive":{"type":"button_reply","button_reply":{"id":"btn_yes","title":"أوافق"}}}
+{"type":"interactive","interactive":{"type":"button_reply","button_reply":{"id":"btn_yes","title":"I agree"}}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `interactive` | object | **نعم** |
-| `interactive.type` | `button_reply` / `list_reply` / غيرها | نعم |
-| `interactive.button_reply.id` | معرّف الزر | نعم |
-| `interactive.button_reply.title` | النصّ المعروض | نعم |
-| `interactive.list_reply.id` | معرّف العنصر | نعم |
-| `interactive.list_reply.title` | العنوان | نعم |
-| `interactive.list_reply.description` | الوصف | **نعم غالباً** |
+| `interactive` | object | **Yes** |
+| `interactive.type` | `button_reply` / `list_reply` / others | Yes |
+| `interactive.button_reply.id` | Button ID | Yes |
+| `interactive.button_reply.title` | The shown text | Yes |
+| `interactive.list_reply.id` | Item ID | Yes |
+| `interactive.list_reply.title` | The title | Yes |
+| `interactive.list_reply.description` | The description | **Yes, usually** |
 
-نوع غير معروف ⇒ اعرض «رسالة تفاعلية».
+Unknown type ⇒ show "Interactive message".
 
 
-**مثال كامل — ردّ على زر:**
+**Full example: reply to a button:**
 
 ```json
 {
@@ -673,11 +673,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:49:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"interactive\",\"interactive\":{\"type\":\"button_reply\",\"button_reply\":{\"id\":\"btn_yes\",\"title\":\"أوافق\"}}}",
+  "metadata": "{\"type\":\"interactive\",\"interactive\":{\"type\":\"button_reply\",\"button_reply\":{\"id\":\"btn_yes\",\"title\":\"I agree\"}}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.F2F0F72F075D",
   "status": "delivered",
@@ -687,22 +687,22 @@
 }
 ```
 
-### 5.10 `button` — وارد فقط (ردّ على زر قالب)
+### 5.10 `button`: inbound only (reply to a template button)
 
 ```json
-{"type":"button","button":{"text":"نعم","payload":"YES"}}
+{"type":"button","button":{"text":"Yes","payload":"YES"}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `button` | object | نعم |
-| `button.text` | النصّ المعروض | نعم |
-| `button.payload` | القيمة الداخلية | نعم |
+| `button` | object | Yes |
+| `button.text` | The shown text | Yes |
+| `button.payload` | The internal value | Yes |
 
-**اعرض `button.text` دائماً لا `payload`.** ضغطة زرّ «مشاركة الموقع» في قالب تصل `payload` بقيمة داخلية `mnjz:location_request:<uuid القالب>`، وبعدها مباشرةً رسالة صادرة `location_request: true` (5.1) أرسلها النظام، ثم موقع العميل (5.7) حين يشاركه.
+**Always show `button.text`, not `payload`.** A tap on the "Share location" button in a template arrives with `payload` set to the internal value `mnjz:location_request:<template uuid>`. Right after it comes an outbound message with `location_request: true` (5.1) that the system sent, then the customer's location (5.7) when they share it.
 
 
-**مثال كامل — ردّ على زر قالب:**
+**Full example: reply to a template button:**
 
 ```json
 {
@@ -717,11 +717,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:57:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"button\",\"button\":{\"text\":\"نعم\",\"payload\":\"YES\"}}",
+  "metadata": "{\"type\":\"button\",\"button\":{\"text\":\"Yes\",\"payload\":\"YES\"}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.6A3DDAD9EADE",
   "status": "delivered",
@@ -731,21 +731,21 @@
 }
 ```
 
-### 5.11 `system` — وارد (تغيّر رقم العميل)
+### 5.11 `system`: inbound (the customer changed their number)
 
 ```json
 {"type":"system","system":{"body":"changed to +9665Y","type":"user_changed_number","wa_id":"9665YYYYYYY"}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `system` | object | نعم |
-| `system.body` | نصّ جاهز للعرض | نعم |
-| `system.type` | `user_changed_number` | نعم |
-| `system.wa_id` | الرقم الجديد | نعم |
+| `system` | object | Yes |
+| `system.body` | Text ready to show | Yes |
+| `system.type` | `user_changed_number` | Yes |
+| `system.wa_id` | The new number | Yes |
 
 
-**مثال كامل — تغيّر رقم العميل:**
+**Full example: the customer changed their number:**
 
 ```json
 {
@@ -760,11 +760,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 18:59:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"system\",\"system\":{\"body\":\"تم تغيير الرقم إلى +966500000009\",\"type\":\"user_changed_number\",\"wa_id\":\"966500000009\"}}",
+  "metadata": "{\"type\":\"system\",\"system\":{\"body\":\"Number changed to +966500000009\",\"type\":\"user_changed_number\",\"wa_id\":\"966500000009\"}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.BDAC9DBB7B2E",
   "status": "delivered",
@@ -774,20 +774,20 @@
 }
 ```
 
-### 5.12 `edit` — وارد (العميل عدّل رسالته)
+### 5.12 `edit`: inbound (the customer edited their message)
 
 ```json
-{"type":"edit","edit":{"original_message_id":"wamid.…","message":{"type":"text","text":{"body":"النصّ الجديد"}}}}
+{"type":"edit","edit":{"original_message_id":"wamid.…","message":{"type":"text","text":{"body":"The new text"}}}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `edit` | object | نعم |
-| `edit.original_message_id` | wamid الأصلية | نعم |
-| `edit.message.text.body` | النصّ بعد التعديل | نعم |
+| `edit` | object | Yes |
+| `edit.original_message_id` | The original wamid | Yes |
+| `edit.message.text.body` | The text after the edit | Yes |
 
 
-**مثال كامل — رسالة معدَّلة:**
+**Full example: edited message:**
 
 ```json
 {
@@ -802,11 +802,11 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 19:01:48",
   "deleted_at": null,
-  "metadata": "{\"type\":\"edit\",\"edit\":{\"original_message_id\":\"wamid.SEED.ORIGINAL\",\"message\":{\"type\":\"text\",\"text\":{\"body\":\"النصّ بعد التعديل\"}}}}",
+  "metadata": "{\"type\":\"edit\",\"edit\":{\"original_message_id\":\"wamid.SEED.ORIGINAL\",\"message\":{\"type\":\"text\",\"text\":{\"body\":\"The text after the edit\"}}}}",
   "type": "inbound",
   "wam_id": "wamid.SEED.3760B01D68F7",
   "status": "delivered",
@@ -816,21 +816,21 @@
 }
 ```
 
-### 5.13 `revoke` — وارد (حذف للجميع)
+### 5.13 `revoke`: inbound (deleted for everyone)
 
 ```json
 {"type":"revoke","revoke":{"original_message_id":"wamid.…"}}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `revoke` | object | نعم |
-| `revoke.original_message_id` | wamid الأصلية | نعم |
+| `revoke` | object | Yes |
+| `revoke.original_message_id` | The original wamid | Yes |
 
-لا محتوى — اعرض «تم حذف هذه الرسالة». (غير `value.deleted_at` وهو حذف من داخل نظامنا.)
+No content. Show "This message was deleted". (This is not `value.deleted_at`, which is a delete from inside our system.)
 
 
-**مثال كامل — رسالة محذوفة للجميع:**
+**Full example: message deleted for everyone:**
 
 ```json
 {
@@ -845,7 +845,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 19:03:48",
   "deleted_at": null,
@@ -859,37 +859,37 @@
 }
 ```
 
-### 5.14 `unsupported` — وارد
+### 5.14 `unsupported`: inbound
 
 ```json
 {"type":"unsupported","errors":[{"code":131051,"error_data":{"details":"Message type is not currently supported."}}]}
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `errors` | array | **نعم** (احرسها قبل `[0]`) |
-| `errors[0].code` | رقم خطأ Meta | نعم |
-| `errors[0].error_data.details` | وصف الخطأ | نعم — **غائب** في Telegram وTikTok وماسنجر (فيها `title` وحده) |
-| `unsupported_type` | ما تقوله Meta عمّا أرسله العميل: `unknown` غالباً، أو `edit`، `video_note`… | نعم — مفتاح جديد (٢٦ نوفمبر)، للدعم لا للعرض |
-| `unsupported` | منذ ظهر 9 فبراير 2026: `null` في ردود القوائم (`list-messages-from-uuid-to-end` و`-v2`)، وغائب تماماً في البثّ المباشر للرسالة الجديدة. و106 صفوف أقدم (31 يناير – 9 فبراير الساعة 10 صباحاً) حُفظت خاماً فيصل فيها object مثل `{"type":"unknown"}` | نعم — أو غائب، أو object في الصفوف القديمة |
+| `errors` | array | **Yes** (guard it before `[0]`) |
+| `errors[0].code` | Meta error number | Yes |
+| `errors[0].error_data.details` | Error description | Yes. **Missing** in Telegram, TikTok and Messenger (they have only `title`) |
+| `unsupported_type` | What Meta says the customer sent: usually `unknown`, or `edit`, `video_note`… | Yes. New key (November 26), for support, not for display |
+| `unsupported` | Since noon on February 9, 2026: `null` in list responses (`list-messages-from-uuid-to-end` and `-v2`), and missing entirely in the live broadcast of a new message. 106 older rows (January 31 to February 9 at 10 AM) were saved raw, so they carry an object like `{"type":"unknown"}` | Yes, or missing, or an object in old rows |
 
-> **إضافة (٢٦ نوفمبر) — ما يعرضه التطبيق:** هذه الرسالة **لم يُرسل واتساب محتواها أصلاً**، ولا سبيل إليه من أي API. نصّ Meta الإنجليزي جعل الموظّفين يظنّون أن النظام أضاع بيانات العميل، فالداشبورد صار يعرض جملةً تقول ما حدث وما العمل. المطلوب من التطبيق الشيء نفسه:
+> **Addition (November 26): what the app shows.** WhatsApp **never sent the content of this message**, and no API can get it. Meta's English text made employees think the system lost customer data, so the dashboard now shows a sentence that says what happened and what to do. The app should do the same:
 >
-> | الحالة | النصّ العربي | النصّ الإنجليزي |
+> | Case | Arabic text | English text |
 > |---|---|---|
-> | واتساب، وارد (`type = inbound`) | رفض واتساب صيغة الرسالة المرسلة من العميل. اطلب من العميل إعادة إرسالها أو إرسال صورة من الشاشة. | WhatsApp rejected the format of this customer message. Ask the customer to resend it or send a screenshot. |
-> | واتساب، صادر من تطبيق واتساب للأعمال | لم يُرسل واتساب محتوى هذه الرسالة. | WhatsApp did not deliver the content of this message. |
-> | قناة أخرى (`channel` ليس `whatsapp`) | لا يمكن عرض هذا النوع من الرسائل هنا. | This message type cannot be displayed here. |
+> | WhatsApp, inbound (`type = inbound`) | رفض واتساب صيغة الرسالة المرسلة من العميل. اطلب من العميل إعادة إرسالها أو إرسال صورة من الشاشة. | WhatsApp rejected the format of this customer message. Ask the customer to resend it or send a screenshot. |
+> | WhatsApp, outbound from the WhatsApp Business app | لم يُرسل واتساب محتوى هذه الرسالة. | WhatsApp did not deliver the content of this message. |
+> | Another channel (`channel` is not `whatsapp`) | لا يمكن عرض هذا النوع من الرسائل هنا. | This message type cannot be displayed here. |
 >
-> - `channel` الفارغ أو الغائب = واتساب (صفوف قديمة).
-> - `errors[0].code` يُعرض تحت الجملة بخطّ صغير إن وُجد («رمز الخطأ : 131051»)، ولا يُعرض إن غاب.
-> - **لا تقرأ `error_data.details` دون حارس:** في القنوات الأخرى غائب، وقراءته كانت تُسقط فقاعة الداشبورد فارغة.
-> - **علامة الألبوم:** أغلب هذه الرسائل (73% في الإنتاج) ليست رسالة ضائعة، بل علامة يرسلها واتساب قبل مجموعة صور، والصور نفسها تصل تحتها. القاعدة والنصّ في القسم 9 («علامة الألبوم من واتساب»).
+> - An empty or missing `channel` = WhatsApp (old rows).
+> - `errors[0].code` is shown in small text under the sentence if it exists ("Error code : 131051"), and it is not shown if it is missing.
+> - **Do not read `error_data.details` without a guard:** it is missing in other channels, and reading it used to leave the dashboard bubble empty.
+> - **Album marker:** most of these messages (73% in production) are not a lost message. They are a marker that WhatsApp sends before a group of photos, and the photos themselves arrive below it. The rule and the text are in section 9 ("WhatsApp album marker").
 
 ---
 
 
-**مثال كامل — رسالة غير مدعومة:**
+**Full example: unsupported message:**
 
 ```json
 {
@@ -904,7 +904,7 @@
   "latest_chat_created_at": "2026-08-24 16:15:48",
   "is_blocked": 0,
   "is_favorite": 0,
-  "contact_full_name": "اختبار أنواع الرسائل",
+  "contact_full_name": "Message Types Test",
   "unread_messages_count": 1,
   "created_at": "2026-08-24 19:05:48",
   "deleted_at": null,
@@ -918,79 +918,79 @@
 }
 ```
 
-## 6) أنواع لن تصل / غير معروضة
+## 6) Types that will not arrive / are not shown
 
-| النوع | الحالة |
+| Type | Status |
 |---|---|
-| `reaction` | **مستبعَد من كل الاستعلامات والبثّ** — لن يصل التطبيق أبداً |
-| `template` | القوالب الصادرة تُخزَّن `text`/`image`/`video`/`document`؛ وصول `template` نادر وغير مدعوم |
-| أي نوع جديد من واتساب | يصل خاماً — التعامل معه في `default`: «لا يمكن عرض هذا النوع» |
+| `reaction` | **Left out of all queries and the broadcast.** It will never reach the app |
+| `template` | Outbound templates are stored as `text`/`image`/`video`/`document`. A `template` arriving is rare and not supported |
+| Any new WhatsApp type | Arrives raw. Handle it in `default`: "This message type cannot be displayed here." |
 
 ---
 
-## 7) محادثة اختبار فيها كل الأنواع
+## 7) A test chat with every type
 
-لا توجد في الإنتاج جهة اتصال واحدة تجمع الأنواع كلها (أقصى تغطية 9 من 14)، فيوجد seeder يبنيها:
+No single contact in production has all the types (the most any contact has is 9 of 14), so there is a seeder that builds one:
 
 ```bash
 SEED_ORG_ID=211 SEED_MEDIA_BASE_URL=http://127.0.0.1:8000 \
   php artisan db:seed --class=ChatMessageTypesSeeder
 ```
 
-- ينشئ جهة اتصال `+966500000000` ويضع عليها **56 رسالة** تغطّي الـ14 نوعاً + الحالات الحافّة + حالات الألبوم.
-- يولّد ملفات ميديا حقيقية (jpg · mp4 · ogg · pdf · webp) تحت `storage/app/public/seed-message-types`.
-- إعادة التشغيل تمسح وتبني من جديد (لا تُكرّر).
-- متغيّرات: `SEED_ORG_ID` · `SEED_TEST_PHONE` · `SEED_MEDIA_BASE_URL`.
+- It creates the contact `+966500000000` and gives it **56 messages** that cover the 14 types + the edge cases + the album cases.
+- It makes real media files (jpg · mp4 · ogg · pdf · webp) under `storage/app/public/seed-message-types`.
+- Running it again wipes and rebuilds (no duplicates).
+- Variables: `SEED_ORG_ID` · `SEED_TEST_PHONE` · `SEED_MEDIA_BASE_URL`.
 
-حالات مقصودة داخل المحادثة يجب أن يتعامل معها التطبيق:
+Cases placed in the chat on purpose that the app must handle:
 
-| الحالة | المتوقَّع |
+| Case | Expected |
 |---|---|
-| `image` بلا `media` | «المحتوى غير متاح» لا انهيار |
-| `video` بـ`transcode_retry_status: retrying` | «يُعاد الإرسال» لا «فشل» |
-| `contacts: []` | يصل `null` — يُعامل كقائمة فارغة |
-| `interactive.type = nfm_reply` | فقاعة عامّة «رسالة تفاعلية» |
-| `unsupported` بلا `errors` | نصّ عام بلا قراءة `errors[0]` |
-| `reaction` | **لا يظهر في رد الـAPI إطلاقاً** |
-| `order` (نوع مجهول) | يقع في `default` |
-| رسالة بـ`deleted_at` | تُعرض كمحذوفة |
+| `image` without `media` | "Content not available", not a crash |
+| `video` with `transcode_retry_status: retrying` | "Retrying", not "Failed" |
+| `contacts: []` | Arrives as `null`. Treat it as an empty list |
+| `interactive.type = nfm_reply` | A general "Interactive message" bubble |
+| `unsupported` without `errors` | General text, without reading `errors[0]` |
+| `reaction` | **Never appears in the API response** |
+| `order` (unknown type) | Falls into `default` |
+| A message with `deleted_at` | Shown as deleted |
 
-### حالات الألبوم في آخر المحادثة
+### Album cases at the end of the chat
 
-آخر جزء من المحادثة مخصص للألبوم (القسم 9). ستة مواضع يجب أن تُجمع، وثلاثة يجب ألا تُجمع:
+The last part of the chat is for albums (section 9). Six spots must be grouped, and three must not:
 
-| الحالة | المتوقَّع |
+| Case | Expected |
 |---|---|
-| صورتان بينهما 4 ثوانٍ | ألبوم — أصغر مجموعة ممكنة |
-| خمس صور | **أربع بلاطات و«+1»** على الرابعة |
-| صورة + فيديو + صورة | ألبوم واحد. الفيديو بلاطة عليها علامة تشغيل، ولا يُفتح في معاينة الصور |
-| ألبوم فيه رسالة `failed` | الحالة المجمّعة **`failed`** — الأدنى يحكم |
-| ألبوم فيه صورة بلا `media` | بلاطة «المحتوى غير متاح» **تبقى داخل المجموعة** |
-| صورتان واردتان | ألبوم — الاتجاه لا يمنع الضم، لكن الوارد لا يُضم إلى الصادر |
-| صورة + مستند + صورة | **ثلاث فقاعات** — المستند يقطع المجموعة |
-| صورتان بينهما 3 دقائق | **فقاعتان** — الفجوة أطول من 60 ثانية |
-| مستند كبير (`catalog-2026.pdf`) | يمثل ملفًا رُفع عبر chunks. الشكل الواصل واحد سواء رُفع في request واحد أو على قطع |
+| Two photos 4 seconds apart | Album. The smallest possible group |
+| Five photos | **Four tiles and "+1"** on the fourth |
+| Photo + video + photo | One album. The video is a tile with a play icon, and it does not open in the photo preview |
+| Album with a `failed` message | The group status is **`failed`**. The lowest status wins |
+| Album with a photo without `media` | A "Content not available" tile **stays inside the group** |
+| Two inbound photos | Album. Direction does not stop grouping, but inbound is not grouped with outbound |
+| Photo + document + photo | **Three bubbles**. The document breaks the group |
+| Two photos 3 minutes apart | **Two bubbles**. The gap is longer than 60 seconds |
+| Large document (`catalog-2026.pdf`) | Stands for a file uploaded in chunks. It arrives in the same shape whether it was uploaded in one request or in pieces |
 
-التعليق يوضع على أول رسالة في المجموعة فقط، وهو ما يظهر تحت الألبوم كله.
+The caption goes on the first message in the group only, and it is what shows under the whole album.
 
 ---
 
-## 8) إشعار Firebase (FCM) — للتفريق فقط
+## 8) Firebase notification (FCM): only to tell it apart
 
-يُرسَل بجانب البثّ لا بدلاً منه (`SendNewChatPushNotificationJob`)، وشكله مختلف تماماً:
+It is sent next to the broadcast, not instead of it (`SendNewChatPushNotificationJob`), and its shape is completely different:
 
 ```json
 {
   "message": {
     "token": "<device_token>",
     "notification": {
-      "title": "اختبار أنواع الرسائل",
-      "body": "📷 صورة: الفاتورة المرفقة"
+      "title": "Message Types Test",
+      "body": "📷 Photo: Invoice attached"
     },
     "android": { "notification": { "sound": "on_notification.wav", "color": "#0A0A0A" } },
     "apns":    { "payload": { "aps": { "sound": "on_notification.wav" } } },
     "data": {
-      "contactFullName": "اختبار أنواع الرسائل",
+      "contactFullName": "Message Types Test",
       "phone": "+966500000000",
       "chatId": "839286",
       "organizationId": "211",
@@ -1001,31 +1001,31 @@ SEED_ORG_ID=211 SEED_MEDIA_BASE_URL=http://127.0.0.1:8000 \
 }
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `notification.title` | اسم جهة الاتصال، أو رقمها إن لم يوجد اسم | لا (قد يكون `"Unknown"`) |
-| `notification.body` | نصّ الرسالة، أو `<إيموجي> <نوع>: <caption>` للميديا | لا (قد يكون `""`) |
-| `data.contactFullName` | نفس الاسم | قد يكون `""` |
-| `data.phone` | رقم جهة الاتصال | قد يكون `""` |
-| `data.chatId` | **`contact_id` وليس `chat.id`** — نصّ لا رقم | قد يكون `""` |
-| `data.organizationId` | نصّ لا رقم | لا |
-| `data.createdAt` | وقت إرسال الإشعار لا وقت الرسالة | لا |
-| `data.userId` | الموظّف المستلِم للإشعار | لا |
+| `notification.title` | The contact name, or their number if there is no name | No (may be `"Unknown"`) |
+| `notification.body` | The message text, or `<emoji> <type>: <caption>` for media | No (may be `""`) |
+| `data.contactFullName` | The same name | May be `""` |
+| `data.phone` | The contact's number | May be `""` |
+| `data.chatId` | **`contact_id`, not `chat.id`**. A string, not a number | May be `""` |
+| `data.organizationId` | A string, not a number | No |
+| `data.createdAt` | When the notification was sent, not when the message was sent | No |
+| `data.userId` | The employee who receives the notification | No |
 
-**كل قيم `data` نصوص (strings)** — هذا شرط FCM.
+**All `data` values are strings.** FCM requires this.
 
-ما **لا** يحمله الإشعار: `metadata` · `media` · `wam_id` · `status` · `logs` · معرّف الرسالة نفسه.
-الاستخدام الصحيح: الإشعار يفتح المحادثة على `chatId` (= contact_id)، والمحتوى يأتي من `list-messages-from-uuid-to-end` أو من Pusher.
+What the notification does **not** carry: `metadata` · `media` · `wam_id` · `status` · `logs` · the message ID itself.
+The right use: the notification opens the chat at `chatId` (= contact_id), and the content comes from `list-messages-from-uuid-to-end` or from Pusher.
 
-### 8.1 رسالة جماعية من إدارة المنصّة (`type = platform_announcement`)
+### 8.1 Bulk message from the platform admin (`type = platform_announcement`)
 
-يرسلها أدمن المنصّة إلى ملّاك المنشآت (`SendPlatformAnnouncementPushJob`). تصل إلى المالك الداخل في التطبيق فقط (`current_mobile_organization_id` غير فارغ)، ولكل أجهزته.
+The platform admin sends it to organization owners (`SendPlatformAnnouncementPushJob`). It only reaches an owner who is signed in to the app (`current_mobile_organization_id` is not empty), on all their devices.
 
 ```json
 {
   "notification": {
-    "title": "حدّث التطبيق",
-    "body": "صدر إصدار جديد من تطبيق الجوال، يرجى التحديث."
+    "title": "Update the app",
+    "body": "A new version of the mobile app is out. Please update."
   },
   "data": {
     "type": "platform_announcement",
@@ -1040,91 +1040,91 @@ SEED_ORG_ID=211 SEED_MEDIA_BASE_URL=http://127.0.0.1:8000 \
 }
 ```
 
-| العمود | القيمة | nullable |
+| Column | Value | nullable |
 |---|---|---|
-| `notification.title` | عنوان الرسالة كما كتبه الأدمن (حتى 100 حرف) | لا |
-| `notification.body` | نصّ الرسالة (حتى 500 حرف) | لا |
-| `data.type` | `platform_announcement` دائماً. إشعار المحادثة لا يحمل `type` | لا |
-| `data.announcementUuid` | معرّف الرسالة الجماعية | لا |
-| `data.contactFullName` · `data.phone` · `data.chatId` | فارغة دائماً: الرسالة ليست محادثة | `""` |
-| `data.organizationId` | منشأة المالك المفتوحة في التطبيق إن كانت من جمهور الرسالة، وإلا أوّل منشآته فيه | لا |
-| `data.userId` | المالك المستلِم | لا |
-| `data.createdAt` | وقت إرسال الإشعار | لا |
+| `notification.title` | The message title as the admin wrote it (up to 100 characters) | No |
+| `notification.body` | The message text (up to 500 characters) | No |
+| `data.type` | Always `platform_announcement`. The chat notification has no `type` | No |
+| `data.announcementUuid` | The bulk message ID | No |
+| `data.contactFullName` · `data.phone` · `data.chatId` | Always empty: the message is not a chat | `""` |
+| `data.organizationId` | The owner's organization that is open in the app, if it is in the message audience. Otherwise their first organization in the audience | No |
+| `data.userId` | The owner who receives it | No |
+| `data.createdAt` | When the notification was sent | No |
 
-**عند الضغط:** إن كان `data.type = platform_announcement` فلا تُفتح محادثة (`chatId` فارغ). يكفي فتح التطبيق، أو عرض العنوان والنصّ من الإشعار نفسه. لا يوجد في هذه المرحلة endpoint لقائمة هذه الرسائل أو لتعليمها مقروءة.
-
----
-
-## 9) عرض الصور المرسَلة دفعةً واحدة (ألبوم)
-
-**لا شيء تغيّر في الـAPI.** لا حقل جديد ولا شكل جديد؛ التطبيق يعمل كما هو بلا أي تعديل. هذا القسم لمن أراد أن يعرضها شبكةً واحدة كما صار الداشبورد يفعل.
-
-### لماذا لا يوجد «معرّف دفعة»
-
-واجهة واتساب السحابية **لا تعرف الألبوم**: كل صورة رسالة مستقلّة، ولا شيء في ردّها يقول إنها أُرسلت مع غيرها. الألبوم في تطبيق واتساب نفسه **تجميعٌ عند العرض** لرسائل منفصلة. فالضمّ استنتاجٌ من الرسائل لا حقلٌ يصل.
-
-### قاعدة الضمّ — كما ينفّذها الداشبورد حرفياً
-
-تُضمّ رسالتان متتاليتان في المجموعة نفسها إذا تحقّق **كل** ما يلي:
-
-| الشرط | القيمة |
-|---|---|
-| نوع المحتوى | `metadata.type` ∈ `image` أو `video` — لا غير |
-| الاتجاه | `value.type` واحد (كلاهما وارد أو كلاهما صادر) |
-| التجاور | متتاليتان في القائمة المعروضة بلا شيء بينهما |
-| الفجوة | ≤ **60 ثانية** بين كل رسالتين متجاورتين (لا بين أوّل المجموعة وآخرها) |
-| غير محذوفة | `deleted_at` فارغ |
-| أقلّ عدد | **2** — الصورة الواحدة تبقى فقاعة عادية |
-
-وأي رسالة أخرى بينهما — نصّ أو **مستند** أو صوت أو تذكرة أو رسالة من الطرف الآخر — **تقطع** المجموعة. هذا سلوك واتساب نفسه: الألبوم صورٌ وفيديو لا مستندات.
-
-`created_at` يصل نصّاً `'Y-m-d H:i:s'` بتوقيت المنشأة. **إن تعذّر تحليله فلا تضمّ**: الضمّ الخاطئ يُخفي رسالةً في شبكة لا يتوقّعها القارئ، والفصل الخاطئ لا يزيد على إبقاء الشكل كما كان.
-
-### العرض
-
-| العنصر | القاعدة |
-|---|---|
-| البلاطات | حتى **4**، والزائد يظهر «+N» على الرابعة |
-| التعليق | أوّل تعليق غير فارغ في المجموعة — الإرسال الدفعي يُرفقه بالأولى وحدها |
-| الوقت | وقت **آخر** رسالة في المجموعة |
-| الحالة | **الأدنى يحكم**: مجموعة فيها رسالة لم تُقرأ ليست «مقروءة». و`failed` تعلو الكلّ |
-| الفيديو | بلاطة بعلامة تشغيل — لا تفتحه في معاينة الصور |
-| بلا ملف | `media` فارغ ⇒ بلاطة «المحتوى غير متاح»، وتبقى ضمن مجموعتها |
-
-### علامة الألبوم من واتساب (٢٦ نوفمبر)
-
-حين يرسل العميل — أو تطبيق واتساب للأعمال — عدّة صور دفعةً واحدة، يرسل واتساب قبلها رسالة `unsupported` (رمز 131051) بلا محتوى، ثم تصل الصور نفسها كاملة. في الإنتاج: 418 من 424 علامة تلتها صورتان فأكثر خلال 15 ثانية. عرضها فقاعة خطأ جعل الموظّفين يظنّون أن شيئاً ضاع.
-
-الداشبورد يعرضها سطراً صغيراً رمادياً بدل الفقاعة، في جهة الرسالة نفسها:
-
-> أُرسلت مجموعة صور وتظهر أدناه. — *Several photos were sent; they appear below.*
-
-تكون الرسالة علامة ألبوم إذا تحقّق **كل** ما يلي — كما ينفّذها الداشبورد حرفياً:
-
-| الشرط | القيمة |
-|---|---|
-| النوع | `metadata.type = unsupported` |
-| القناة | واتساب (`channel` = `whatsapp` أو فارغ) |
-| ما يليها | **ألبوم** بقاعدة هذا القسم (صورتان فأكثر) — صورة واحدة لا تكفي. سطور التذكرة والملاحظات بينهما (`type` على مستوى العنصر نفسه، خارج `value`، = `ticket` أو `notes`) لا تقطعها: فتح التذكرة يُكتب في الثانية نفسها بعد الرسالة. أي رسالة بينهما تقطعها |
-| الاتجاه | `value.type` نفسه للرسالة والألبوم |
-| الفجوة | أوّل رسالة في الألبوم بعدها بـ 0 إلى **15 ثانية** (شاملة) |
-| التاريخ | إن تعذّر تحليل أحد التاريخين فليست علامة |
-
-وغير ذلك يبقى فقاعة القسم 5.14 التي تطلب من الموظّف مراسلة العميل. لا تُخفَ الرسالة ولا تُضمّ إلى الألبوم.
-
-### ملاحظة عن الترتيب
-
-كان إرسال الدفعة يُلقي وظيفةً لكل ملف على حدة، فيصل الملف البطيء (مستند كبير أو فيديو يُعاد ترميزه) **بين** الصور فيقطع تجاورها. صار الإرسال سلسلةً مرتَّبة، فترتيب الوصول = ترتيب اختيار المرسِل. هذا ما يجعل القاعدة أعلاه تعمل عند الطرفين.
-
-### إن أردتم معرّف دفعة صريحاً
-
-يمكن إضافة حقل في `metadata` (مثل `"batch": {"id": "...", "index": 0, "total": 5}`) فيصير الضمّ حتمياً بلا استنتاج. تكلفته: تغيير ما يُخزَّن، وتحديث هذا التقرير، وتعامل التطبيق مع الصفوف القديمة التي لا تحمله (يُستعمل معها الاستنتاج أعلاه). لم يُنفَّذ لأن واتساب نفسه لا يفعله — أخبرونا إن أردتموه.
+**On tap:** if `data.type = platform_announcement`, do not open a chat (`chatId` is empty). Opening the app is enough, or show the title and text from the notification itself. At this stage there is no endpoint to list these messages or mark them as read.
 
 ---
 
-## 10) إرسال الملفات من التطبيق
+## 9) Showing photos sent together (album)
 
-### الـ endpoint
+**Nothing changed in the API.** No new field and no new shape. The app works as it is, with no change. This section is for anyone who wants to show them as one grid, like the dashboard now does.
+
+### Why there is no "batch ID"
+
+The WhatsApp Cloud API **does not know about albums**. Each photo is a separate message, and nothing in its response says it was sent with others. The album in the WhatsApp app itself is **grouping at display time** of separate messages. So grouping is a guess made from the messages, not a field that arrives.
+
+### The grouping rule, exactly as the dashboard runs it
+
+Two messages in a row go in the same group if **all** of the following are true:
+
+| Condition | Value |
+|---|---|
+| Content type | `metadata.type` ∈ `image` or `video`, nothing else |
+| Direction | Same `value.type` (both inbound or both outbound) |
+| Next to each other | One right after the other in the shown list, with nothing between them |
+| Gap | ≤ **60 seconds** between each two neighboring messages (not between the first and the last in the group) |
+| Not deleted | `deleted_at` is empty |
+| Minimum count | **2**. A single photo stays a normal bubble |
+
+Any other message between them (text, a **document**, audio, a ticket, or a message from the other side) **breaks** the group. This is how WhatsApp itself works: an album is photos and videos, not documents.
+
+`created_at` arrives as a `'Y-m-d H:i:s'` string in the organization's time zone. **If it cannot be parsed, do not group.** Wrong grouping hides a message in a grid the reader does not expect. Wrong splitting only keeps the look as it was.
+
+### Display
+
+| Item | Rule |
+|---|---|
+| Tiles | Up to **4**. The rest shows as "+N" on the fourth |
+| Caption | The first non-empty caption in the group. Batch sending attaches it to the first one only |
+| Time | The time of the **last** message in the group |
+| Status | **The lowest wins**: a group with an unread message is not "read". And `failed` beats everything |
+| Video | A tile with a play icon. Do not open it in the photo preview |
+| No file | Empty `media` ⇒ a "Content not available" tile, and it stays in its group |
+
+### WhatsApp album marker (November 26)
+
+When the customer (or the WhatsApp Business app) sends several photos at once, WhatsApp first sends an `unsupported` message (code 131051) with no content, then the photos themselves arrive in full. In production, 418 of 424 markers were followed by two or more photos within 15 seconds. Showing it as an error bubble made employees think something was lost.
+
+The dashboard shows it as a small gray line instead of the bubble, on the same side as the message:
+
+> أُرسلت مجموعة صور وتظهر أدناه. / *Several photos were sent; they appear below.*
+
+A message is an album marker if **all** of the following are true, exactly as the dashboard runs it:
+
+| Condition | Value |
+|---|---|
+| Type | `metadata.type = unsupported` |
+| Channel | WhatsApp (`channel` = `whatsapp` or empty) |
+| What follows it | An **album** by the rule in this section (two or more photos). One photo is not enough. Ticket and note rows between them (`type` on the item itself, outside `value`, = `ticket` or `notes`) do not break it, because opening the ticket is written in the same second, right after the message. Any message between them breaks it |
+| Direction | Same `value.type` for the message and the album |
+| Gap | The first message of the album comes 0 to **15 seconds** after it (inclusive) |
+| Date | If either date cannot be parsed, it is not a marker |
+
+Anything else stays the section 5.14 bubble that asks the employee to message the customer. Do not hide the message and do not add it to the album.
+
+### A note on order
+
+Batch sending used to dispatch a separate job for each file, so a slow file (a large document, or a video being re-encoded) arrived **between** the photos and split them up. Sending is now one ordered chain, so arrival order = the order the sender picked. This is what makes the rule above work on both sides.
+
+### If you want an explicit batch ID
+
+A field can be added to `metadata` (like `"batch": {"id": "...", "index": 0, "total": 5}`) so grouping is exact, with no guessing. The cost: a change to what is stored, an update to this report, and the app handling old rows that do not have it (the guess above is used for them). It was not built because WhatsApp itself does not do it. Tell us if you want it.
+
+---
+
+## 10) Sending files from the app
+
+### The endpoint
 
 ```
 POST /api/v1/send-msg
@@ -1133,60 +1133,60 @@ Accept: application/json
 Content-Type: multipart/form-data
 ```
 
-endpoint واحد للنص والملفات معًا.
+One endpoint for both text and files.
 
-قبل كده كان عندنا ٣ endpoints لنفس الغرض: `/send-msg` للنص، و `/send-media` للملفات (وكانت متقفلة أصلًا)، و `/send/media` اللي بتاخد link جاهز مش ملف. دلوقتي `/send-msg` بس، و `/send-media` **متقفلة عن قصد وبترجع 404**.
+Before this we had 3 endpoints for the same job: `/send-msg` for text, `/send-media` for files (it was already closed), and `/send/media`, which takes a ready link, not a file. Now there is only `/send-msg`, and `/send-media` is **closed on purpose and returns 404**.
 
-كل الملفات بتتبعت في request واحد، مش request لكل ملف.
+All files are sent in one request, not one request per file.
 
-### الحقول
+### The fields
 
-| الحقل | النوع | مطلوب؟ | ملاحظات |
+| Field | Type | Required? | Notes |
 |---|---|---|---|
-| `phone` | string | نعم، **أو** `contact_uuid` | رقم العميل بصيغة دولية `+9665…`. لو مش موجود هننشئ الـ contact |
-| `contact_uuid` | uuid | بدل `phone` | **إجباري** لجهات القنوات التانية (مالهاش رقم)، والأفضل لكل الجهات — انظر MOBILE_CHANNELS_IMPLEMENTATION.md |
-| `file[]` أو `files[]` | file (متعدد) | للملفات | الاسمين شغالين. كرّر نفس المفتاح لكل ملف. والمفرد بدون أقواس شغال برضو |
-| `msg_uuid[]` | string (متعدد) | لا | **UUID لكل ملف** — مش UUID واحد للمجموعة كلها |
-| `caption` أو `message` | string | لا | بيتحط على **أول ملف بس**. لو بعت الاتنين، `caption` هو اللي بيتنفذ |
-| `type` | string | لا | `text` للنص. **وجود ملف أقوى منه**: لو بعت ملف و `type=text` هنبعت الملف والنص يبقى caption عليه |
-| `first_name` / `last_name` | string | لا | بتتستخدم لما ننشئ contact جديد |
+| `phone` | string | Yes, **or** `contact_uuid` | The customer number in international format `+9665…`. If the contact does not exist, we create it |
+| `contact_uuid` | uuid | Instead of `phone` | **Required** for contacts from other channels (they have no number), and better for all contacts. See MOBILE_CHANNELS_IMPLEMENTATION.md |
+| `file[]` or `files[]` | file (multiple) | For files | Both names work. Repeat the same key for each file. The single form without brackets also works |
+| `msg_uuid[]` | string (multiple) | No | **One UUID per file**, not one UUID for the whole group |
+| `caption` or `message` | string | No | Goes on the **first file only**. If you send both, `caption` is the one used |
+| `type` | string | No | `text` for text. **A file wins over it**: if you send a file and `type=text`, we send the file and the text becomes its caption |
+| `first_name` / `last_name` | string | No | Used when we create a new contact |
 
-### الـ request بيروح فين
+### Where the request goes
 
-| الـ request | اللي بيحصل |
+| The request | What happens |
 |---|---|
-| من غير ملف و `type=text` | رسالة نص، زي ما هي |
-| ملف واحد | نفس مسار الـ batch، بملف واحد |
-| أكتر من ملف | chain واحد مرتّب |
+| No file and `type=text` | A text message, as before |
+| One file | The same batch path, with one file |
+| More than one file | One ordered chain |
 
-### الخطوات اللي التطبيق بيعملها
+### Steps the app follows
 
-1. **ابعت كل الملفات في request واحد**، بنفس الترتيب اللي اختاره المستخدم. الترتيب في `file[]` هو الترتيب اللي هيوصل بيه للعميل.
-2. **ولّد UUID لكل ملف** وابعتهم في `msg_uuid[]` بنفس الترتيب (`msg_uuid[i]` بتخص `file[i]`). لو بعت UUID واحد لأكتر من ملف، أول ملف بينجح والباقي بيفشل — عمود `uuid` في الداتابيز unique. وأي ملف مش لاقي UUID، إحنا بنولّده.
-3. **ابعت `caption` مرة واحدة بس**، متكررهاش على كل ملف.
-4. **متستناش response ملف عشان تبعت اللي بعده.** السيرفر بيحطهم في chain مرتّب على queue اسمه `high`، فبيتبعتوا واحد ورا التاني بالترتيب. لو التطبيق بعتهم parallel، الترتيب هيبوظ والصور مش هتتجمع في album.
-5. **الـ response معناه إن الرسالة دخلت الـ queue، مش إنها وصلت** (`data.queued: true`). حالة كل رسالة بتوصل في `logs` عن طريق Pusher أو الـ history زي أي رسالة تانية.
-6. **اعرضهم كـ album** حسب قواعد القسم 9 (النوع image أو video، الفرق ≤ 60 ثانية، نفس الاتجاه، رسالتين على الأقل).
+1. **Send all files in one request**, in the order the user picked. The order in `file[]` is the order they reach the customer.
+2. **Make a UUID for each file** and send them in `msg_uuid[]` in the same order (`msg_uuid[i]` belongs to `file[i]`). If you send one UUID for more than one file, the first file succeeds and the rest fail, because the `uuid` column in the database is unique. Any file without a UUID gets one from us.
+3. **Send `caption` only once.** Do not repeat it on each file.
+4. **Do not wait for one file's response before you send the next.** The server puts them in an ordered chain on a queue named `high`, so they are sent one after another, in order. If the app sends them in parallel, the order breaks and the photos will not group into an album.
+5. **The response means the message entered the queue, not that it was delivered** (`data.queued: true`). The status of each message arrives in `logs` through Pusher or the history, like any other message.
+6. **Show them as an album** by the rules in section 9 (type image or video, gap ≤ 60 seconds, same direction, at least two messages).
 
-### الحدود
+### Limits
 
-| الحد | القيمة |
+| Limit | Value |
 |---|---|
-| عدد الملفات في الـ request | `CHAT_MAX_BATCH_FILES` = **10** |
-| الصور | مفيش حد لنوعها (السيرفر بيضغطها لحد واتساب 5MB) |
-| الفيديو / الصوت | 16MB للملف |
-| المستندات | 100MB للملف |
-| مجموع الـ request | `post_max_size` على السيرفر — بيتحسب على **مجموع** الملفات مش ملف لوحده |
+| Number of files in the request | `CHAT_MAX_BATCH_FILES` = **10** |
+| Images | No limit for this type (the server compresses them to the WhatsApp limit of 5MB) |
+| Video / audio | 16MB per file |
+| Documents | 100MB per file |
+| Request total | `post_max_size` on the server. It counts the **total** of the files, not each file alone |
 
-الامتدادات المقبولة:
-- **صور**: `jpg, jpeg, png, gif, bmp, webp, svg, ico, heic, heif`
-- **فيديو**: `mp4, avi, mov, wmv, flv, mkv, webm, 3gp, mpeg, mpg`
-- **صوت**: `mp3, wav, ogg, aac, m4a, flac, wma, amr, opus`
-- **مستندات**: `pdf, doc, docx, xls, xlsx, ppt, pptx, txt, csv, rtf, odt, ods, odp`
+Accepted extensions:
+- **Images**: `jpg, jpeg, png, gif, bmp, webp, svg, ico, heic, heif`
+- **Video**: `mp4, avi, mov, wmv, flv, mkv, webm, 3gp, mpeg, mpg`
+- **Audio**: `mp3, wav, ogg, aac, m4a, flac, wma, amr, opus`
+- **Documents**: `pdf, doc, docx, xls, xlsx, ppt, pptx, txt, csv, rtf, odt, ods, odp`
 
-النوع بيتحدد من امتداد كل ملف لوحده، فينفع تبعت صورة وفيديو ومستند في نفس الـ request.
+The type is taken from the extension of each file on its own, so you can send an image, a video and a document in the same request.
 
-### الـ response لما ينجح
+### The response on success
 
 ```json
 {
@@ -1203,31 +1203,31 @@ endpoint واحد للنص والملفات معًا.
 }
 ```
 
-### الـ response لما يترفض
+### The response on rejection
 
-| الحالة | `statusCode` | إمتى |
+| Case | `statusCode` | When |
 |---|---|---|
-| بيانات غلط | 400 | رقم غير صالح، امتداد مش مدعوم، أكتر من 10 ملفات — التفاصيل في `errors` |
-| ملف أكبر من الحد | 400 | الـ `message` بيقول الحد بتاع النوع ده |
-| الاشتراك مش فعّال | 403 | |
-| واتساب مش متربط | 403 | |
-| نافذة الـ 24 ساعة مقفولة | 422 | مفيش حاجة هتتبعت — استخدم template |
-| فشل تجهيز الـ batch | 422 | الـ `message` فيه السبب |
+| Bad data | 400 | Invalid number, unsupported extension, more than 10 files. The details are in `errors` |
+| File over the limit | 400 | The `message` says the limit for that type |
+| Subscription not active | 403 | |
+| WhatsApp not connected | 403 | |
+| The 24-hour window is closed | 422 | Nothing is sent. Use a template |
+| Preparing the batch failed | 422 | The `message` has the reason |
 
-الشكل ثابت في كل الردود: `statusCode` + `success` + `message`. ولو الـ request اترفض، يبقى **مفيش ولا ملف** دخل الـ queue — مش نص المجموعة اتبعت والباقي لأ.
+The shape is the same in all responses: `statusCode` + `success` + `message`. If the request is rejected, **no file at all** entered the queue. It is never half the group sent and the rest not.
 
-### لو ملف فشل جوه المجموعة
+### If a file fails inside the group
 
-الملفات اللي بعده بتكمل عادي. كل job في الـ chain بيكمل اللي بعده (`continueBatchOnFailure`)، والملف الفاشل بيظهر عند العميل بحالة `failed` وسببه في `logs`. والملف المؤقت على السيرفر مابيتمسحش غير بعد إرسال ناجح، عشان لو الـ job اتعاد يلاقي الملف موجود.
+The files after it carry on as normal. Each job in the chain moves on to the next one (`continueBatchOnFailure`), and the failed file shows in the customer's chat with status `failed` and its reason in `logs`. The temporary file on the server is only deleted after a successful send, so if the job is retried it still finds the file.
 
-### مثال (cURL)
+### Example (cURL)
 
 ```bash
 curl -X POST https://app.mnjz.net/api/v1/send-msg \
   -H "Authorization: Bearer $TOKEN" \
   -H "Accept: application/json" \
   -F "phone=+966500000001" \
-  -F "caption=الفاتورة المرفقة" \
+  -F "caption=Invoice attached" \
   -F "files[]=@first.jpg"  -F "msg_uuid[]=1b9d…" \
   -F "files[]=@second.jpg" -F "msg_uuid[]=2c0e…" \
   -F "files[]=@third.pdf"  -F "msg_uuid[]=3d1f…"
@@ -1235,141 +1235,141 @@ curl -X POST https://app.mnjz.net/api/v1/send-msg \
 
 ---
 
-## 11) الملفات الكبيرة — الرفع بالـ chunks
+## 11) Large files: chunked upload
 
-> التعليمات الكاملة الجاهزة لمطور الجوال في ملف منفصل: `MOBILE_CHUNKED_UPLOAD.md`.
+> The full, ready-to-use instructions for the mobile developer are in a separate file: `MOBILE_CHUNKED_UPLOAD.md`.
 
-### المشكلة
+### The problem
 
-Cloudflare بيقطع أي request بياخد أكتر من **125 ثانية**، بغض النظر عن حجمه. يعني لو سرعة الرفع 0.3MB/ثانية، أي ملف أكبر من ~40MB هيفشل مهما اتبعت لوحده. اللي بيحصل: 499 في لوج السيرفر، و 524 عند المستخدم، من غير أي رسالة خطأ — الـ progress bar بيقف في نصه وخلاص.
+Cloudflare cuts any request that takes more than **125 seconds**, whatever its size. So at an upload speed of 0.3MB/second, any file larger than ~40MB fails, even when it is sent on its own. What happens: 499 in the server log and 524 for the user, with no error message. The progress bar just stops halfway.
 
-وفوق ده، `/send-msg` محكوم بـ `post_max_size` على **مجموع** الملفات.
+On top of that, `/send-msg` is limited by `post_max_size` on the **total** of the files.
 
-الحل إن مفيش request ياخد وقت طويل: نبعت chunk صغير في كل request، فالوقت بيتحسب على الـ chunk مش على الملف كله. ده اللي الـ dashboard بيعمله من زمان، ودلوقتي بقى متاح للتطبيق.
+The fix is that no request takes a long time: we send a small chunk in each request, so the time counts per chunk, not per whole file. The dashboard has done this for a long time, and now it is available to the app.
 
-### إمتى نستخدم إيه
+### When to use what
 
-| مجموع حجم الملفات | الطريق |
+| Total file size | Path |
 |---|---|
-| **≤ 5MB** | `POST /api/v1/send-msg` — request واحد بكل الملفات (القسم 10) |
-| **أكبر من 5MB** | chunks: كل ملف بيتقسم لقطع 5MB وبتتبعت على `POST /api/v1/chats/upload/chunk` |
+| **≤ 5MB** | `POST /api/v1/send-msg`: one request with all the files (section 10) |
+| **Over 5MB** | Chunks: each file is split into 5MB pieces and sent to `POST /api/v1/chats/upload/chunk` |
 
-الحساب على **المجموع** مش على عدد الملفات: 10 ملفات صغيرة في request واحد ممكن تعدي الـ 125 ثانية على نت ضعيف زي ما ملف كبير بيعديها.
+The check is on the **total**, not the number of files: 10 small files in one request can go over 125 seconds on a weak connection, just like one large file.
 
-### ينفع نستخدم الـ chunks دايمًا؟
+### Can we always use chunks?
 
-آه، ينفع. الملف الصغير بيبقى chunk واحدة (`index=0`, `total=1`) بتتجمع وتتبعت في نفس الـ request — مفيش حالة خاصة ولا `if` زيادة في كود التطبيق.
+Yes. A small file becomes one chunk (`index=0`, `total=1`) that is assembled and sent in the same request. No special case and no extra `if` in the app code.
 
-بس ليها تمن، وده قرار محتاج تاخده:
+But it has a cost, and this is a decision you need to make:
 
-| | `/send-msg` | chunks دايمًا |
+| | `/send-msg` | Always chunks |
 |---|---|---|
-| عدد الـ requests لـ 3 صور صغيرة | **1** | 3 |
-| ضمان الترتيب | **chain السيرفر بيضمنه** | ترتيب رفع التطبيق، فلازم يرفع واحد ورا التاني |
+| Requests for 3 small photos | **1** | 3 |
+| Order guarantee | **The server chain guarantees it** | The app's upload order, so the app must upload one after another |
 
-لو المهم عندك إن كود الموبايل يبقى مسار واحد: استخدم الـ chunks دايمًا وارفع الملفات واحد ورا التاني. ولو المهم أقل عدد requests وأقوى ضمان لترتيب الـ album: استخدم `/send-msg` لما المجموع يكون ≤ 5MB.
+If one path in the mobile code matters most to you: always use chunks and upload the files one after another. If the fewest requests and the strongest album order guarantee matter most: use `/send-msg` when the total is ≤ 5MB.
 
-### الـ endpoint
+### The endpoint
 
 ```
 POST /api/v1/chats/upload/chunk       (multipart/form-data)
 Authorization: Bearer <sanctum token>
 ```
 
-| الحقل | النوع | مطلوب؟ | ملاحظات |
+| Field | Type | Required? | Notes |
 |---|---|---|---|
-| `upload_id` | string ≤ 64 | نعم | **ID مستقل لكل ملف**. السيرفر بيبني منه اسم فولدر الـ chunks، فلو استخدمت نفس الـ ID لملفين هيتخلطوا ويبوظوا الاتنين |
-| `index` | int ≥ 0 | نعم | رقم الـ chunk، بيبدأ من صفر |
-| `total` | int ≥ 1 | نعم | عدد chunks الملف ده (≤ 4000) |
-| `chunk` | file | نعم | البايتات نفسها، 5MB |
-| `phone` | string | نعم، **أو** `contact_uuid` | نفس رقم `/send-msg` |
-| `contact_uuid` | uuid | بدل `phone` | زي `/send-msg`. لو قناة الجهة مفصولة بيرجع `403` قبل ما أي chunk يتخزن |
-| `file_name` | string ≤ 255 | نعم | الاسم كامل بامتداده — منه بنعرف النوع |
-| `file_type` | string | لا | `image\|video\|audio\|document` — لو مبعتوش بنستنتجه من الامتداد |
-| `caption` | string | لا | مع **أول ملف بس** |
-| `msg_uuid` | string ≤ 64 | لا | UUID رسالة الملف ده |
-| `first_name` / `last_name` | string | لا | لما ننشئ contact جديد |
+| `upload_id` | string ≤ 64 | Yes | **A separate ID for each file**. The server builds the chunks folder name from it, so if you use the same ID for two files they get mixed and both break |
+| `index` | int ≥ 0 | Yes | The chunk number, starting from zero |
+| `total` | int ≥ 1 | Yes | Number of chunks for this file (≤ 4000) |
+| `chunk` | file | Yes | The bytes themselves, 5MB |
+| `phone` | string | Yes, **or** `contact_uuid` | Same number as `/send-msg` |
+| `contact_uuid` | uuid | Instead of `phone` | Like `/send-msg`. If the contact's channel is disconnected, it returns `403` before any chunk is stored |
+| `file_name` | string ≤ 255 | Yes | The full name with its extension. We get the type from it |
+| `file_type` | string | No | `image\|video\|audio\|document`. If you do not send it, we get it from the extension |
+| `caption` | string | No | With the **first file only** |
+| `msg_uuid` | string ≤ 64 | No | The message UUID for this file |
+| `first_name` / `last_name` | string | No | When we create a new contact |
 
-### الخطوات اللي التطبيق بيعملها
+### Steps the app follows
 
-1. احسب مجموع أحجام الملفات. لو ≤ 5MB استخدم `/send-msg` وخلاص.
-2. لو أكبر: **لكل ملف لوحده، وواحد ورا التاني (مش parallel)**:
-   - `uploadId = "<uuid>-<رقم الملف>"` — ID يخص الملف ده بس.
-   - قسّم الملف لقطع 5MB: `total = ceil(size / 5MB)`.
-   - ابعت كل chunk في request لوحده مع `index` و `total`.
-   - `caption` مع أول ملف بس، و `msg_uuid` مختلف لكل ملف.
-3. الـ response على أي chunk مش أخيرة: `data.completed = false` ومعاها `received` و `total` — استخدمهم في الـ progress bar.
-4. الـ response على آخر chunk: `data.completed = true` — يعني الملف اتجمع والـ job اتبعت للـ queue. اتنقل للملف اللي بعده.
-5. لو المستخدم لغى: `DELETE /api/v1/chats/upload/chunk` ومعاه `upload_id` — بيفضي المساحة على طول. (واللي بيتساب من غير إلغاء بيتمسح تلقائيًا بعد 24 ساعة.)
+1. Add up the file sizes. If the total is ≤ 5MB, use `/send-msg` and you are done.
+2. If it is larger: **for each file on its own, one after another (not in parallel)**:
+   - `uploadId = "<uuid>-<file number>"`: an ID for this file only.
+   - Split the file into 5MB pieces: `total = ceil(size / 5MB)`.
+   - Send each chunk in its own request with `index` and `total`.
+   - `caption` with the first file only, and a different `msg_uuid` for each file.
+3. The response for any chunk that is not the last: `data.completed = false`, with `received` and `total`. Use them for the progress bar.
+4. The response for the last chunk: `data.completed = true`. This means the file was assembled and the job was sent to the queue. Move to the next file.
+5. If the user cancels: `DELETE /api/v1/chats/upload/chunk` with `upload_id`. It frees the space right away. (Anything left without a cancel is deleted automatically after 24 hours.)
 
-### قاعدتين مهمين
+### Two important rules
 
-**chunk واحدة في الهوا في نفس اللحظة.** الـ chunks بتتقبل بأي ترتيب (التجميع بيمشي على `index` مش على وقت الوصول)، لكن لو بعتهم parallel ممكن requestين يشوفوا إن الـ chunks كملت في نفس اللحظة، فالملف يتجمع مرتين ويوصل العميل مرتين. ابعت chunk، استنى الـ response، ابعت اللي بعدها.
+**One chunk in flight at a time.** Chunks are accepted in any order (assembly goes by `index`, not by arrival time). But if you send them in parallel, two requests may both see that the chunks are complete at the same moment, so the file is assembled twice and reaches the customer twice. Send a chunk, wait for the response, then send the next one.
 
-**إعادة المحاولة آمنة.** النت قطع في chunk؟ ابعت **نفس الـ index** تاني: بيتكتب مكان القديم ومابيتحسبش مرتين. وللاستئناف بعد انقطاع: نفس الـ `upload_id` وابعت اللي مجاش ليه response — رقم `received` في كل response بيقولك وصل كام.
+**Retrying is safe.** Did the connection drop during a chunk? Send **the same index** again. It overwrites the old one and is not counted twice. To resume after a drop: keep the same `upload_id` and send the chunks that got no response. The `received` number in each response tells you how many arrived.
 
-### الـ responses
+### The responses
 
 ```jsonc
-// chunk وصلت، الملف لسه مكملش
+// chunk arrived, the file is not complete yet
 {"statusCode":200,"success":true,"message":null,
  "data":{"completed":false,"received":3,"total":12}}
 
-// آخر chunk: الملف اتجمع والـ job اتبعت
+// last chunk: the file was assembled and the job was sent
 {"statusCode":200,"success":true,"message":"Message sent successfully",
  "data":{"completed":true,"queued":true,"received":12,"total":12,
          "contact_id":91,"contact_uuid":"f666…","phone":"+966500000001"}}
 ```
 
-| الحالة | `statusCode` |
+| Case | `statusCode` |
 |---|---|
-| حقل ناقص أو امتداد مش مدعوم | 400 (التفاصيل في `errors`) |
-| الملف بعد التجميع أكبر من حد نوعه | 400 |
-| اشتراك مش فعّال / واتساب مش متربط | 403 |
-| نافذة الـ 24 ساعة مقفولة | 422 |
-| فشل التجميع | 500 |
+| Missing field or unsupported extension | 400 (details in `errors`) |
+| The file after assembly is over its type limit | 400 |
+| Subscription not active / WhatsApp not connected | 403 |
+| The 24-hour window is closed | 422 |
+| Assembly failed | 500 |
 
-كل الفحوصات (الاشتراك، الربط، النافذة، الامتداد) بتحصل **قبل ما نخزّن أي byte**، عشان مايحصلش إن المستخدم يرفع ملف كامل وبعدين يترفض.
+All checks (subscription, connection, window, extension) happen **before we store any byte**, so a user never uploads a whole file and then gets rejected.
 
-### الحدود هنا
+### The limits here
 
-الملف بعد التجميع بيتقاس **بحد نوعه بس**: فيديو وصوت 16MB، مستندات 100MB، صور من غير حد (بتتضغط بعدين لحد واتساب 5MB). حد `post_max_size` مالوش دخل هنا — مفيش chunk بتوصله أصلًا.
+The file after assembly is checked **against its type limit only**: video and audio 16MB, documents 100MB, images no limit (they are compressed later to the WhatsApp limit of 5MB). The `post_max_size` limit does not apply here, because no chunk ever reaches it.
 
-### الترتيب والـ album
+### Order and the album
 
-كل ملف بيبعت الـ job بتاعه لحظة ما chunks بتاعته تكمل، يعني ترتيب الوصول = ترتيب رفع التطبيق للملفات. عشان كده **ارفع واحد ورا التاني مش parallel**، وإلا الصور مش هتتجمع في album واحد (القسم 9). والمجموعة الصغيرة عن طريق `/send-msg` ضمانها أقوى: chain واحد السيرفر هو اللي بيتحكم فيه.
+Each file sends its job the moment its chunks are complete, so arrival order = the order the app uploads the files. That is why you should **upload one after another, not in parallel**, or the photos will not group into one album (section 9). A small group sent through `/send-msg` has a stronger guarantee: one chain that the server controls.
 
 ---
 
-## 12) شكل الـ response بالضبط
+## 12) The exact response shape
 
-كل الأمثلة هنا مأخوذة من ردود حقيقية للـ endpoints، لا من قراءة الكود.
+All examples here are taken from real endpoint responses, not from reading the code.
 
-### الغلاف المشترك
+### The shared wrapper
 
-كل ردود `/send-msg` و `/chats/upload/chunk` لها نفس الغلاف:
+All responses from `/send-msg` and `/chats/upload/chunk` have the same wrapper:
 
-| الحقل | النوع | ملاحظات |
+| Field | Type | Notes |
 |---|---|---|
-| `statusCode` | int | يساوي HTTP status دائمًا |
+| `statusCode` | int | Always equals the HTTP status |
 | `success` | boolean | |
-| `message` | string \| **null** | قد يكون `null` حتى عند النجاح |
-| `data` | object \| **غائب** | غائب في كل ردود الخطأ (400 و 403 و 422 و 500) |
-| `errors` | object \| غائب | في **400 فقط**. مفاتيحه أسماء الحقول، وقيمة كل مفتاح `string[]` |
+| `message` | string \| **null** | May be `null` even on success |
+| `data` | object \| **missing** | Missing in all error responses (400, 403, 422 and 500) |
+| `errors` | object \| missing | In **400 only**. Its keys are field names, and the value of each key is `string[]` |
 
-يعني الـ model العام:
+So the general model is:
 
 ```kotlin
 data class ApiResponse<T>(
     val statusCode: Int,
     val success: Boolean,
     val message: String?,          // nullable
-    val data: T?,                  // null في الأخطاء
-    val errors: Map<String, List<String>>? // 400 فقط
+    val data: T?,                  // null on errors
+    val errors: Map<String, List<String>>? // 400 only
 )
 ```
 
-### `POST /api/v1/send-msg` — نجاح مع ملفات
+### `POST /api/v1/send-msg`: success with files
 
 ```json
 {
@@ -1386,17 +1386,17 @@ data class ApiResponse<T>(
 }
 ```
 
-| الحقل | النوع | nullable | ملاحظات |
+| Field | Type | nullable | Notes |
 |---|---|---|---|
-| `data.queued` | boolean | لا | دائمًا `true` |
-| `data.files` | int | لا | عدد الملفات التي دخلت الـ queue |
-| `data.contact_id` | int | لا | |
-| `data.contact_uuid` | string | لا | UUID |
-| `data.phone` | string | لا | بصيغة E.164 |
+| `data.queued` | boolean | No | Always `true` |
+| `data.files` | int | No | Number of files that entered the queue |
+| `data.contact_id` | int | No | |
+| `data.contact_uuid` | string | No | UUID |
+| `data.phone` | string | No | In E.164 format |
 
-الشكل نفسه لملف واحد، مع `files: 1`.
+The same shape for one file, with `files: 1`.
 
-### `POST /api/v1/chats/upload/chunk` — قطعة لم تُكمل الملف
+### `POST /api/v1/chats/upload/chunk`: a chunk that did not complete the file
 
 ```json
 {
@@ -1405,7 +1405,7 @@ data class ApiResponse<T>(
 }
 ```
 
-### `POST /api/v1/chats/upload/chunk` — القطعة الأخيرة
+### `POST /api/v1/chats/upload/chunk`: the last chunk
 
 ```json
 {
@@ -1424,17 +1424,17 @@ data class ApiResponse<T>(
 }
 ```
 
-| الحقل | النوع | nullable | ملاحظات |
+| Field | Type | nullable | Notes |
 |---|---|---|---|
-| `data.completed` | boolean | لا | **المفتاح الوحيد الذي تحتاجه للتفريع** |
-| `data.received` | int | لا | القطع التي وصلت |
-| `data.total` | int | لا | كما أرسلته أنت |
-| `data.queued` | boolean | يظهر عند `completed: true` فقط | |
-| `data.contact_id` | int | يظهر عند `completed: true` فقط | |
-| `data.contact_uuid` | string | يظهر عند `completed: true` فقط | |
-| `data.phone` | string | يظهر عند `completed: true` فقط | |
+| `data.completed` | boolean | No | **The only key you need for branching** |
+| `data.received` | int | No | The chunks that arrived |
+| `data.total` | int | No | As you sent it |
+| `data.queued` | boolean | Only appears when `completed: true` | |
+| `data.contact_id` | int | Only appears when `completed: true` | |
+| `data.contact_uuid` | string | Only appears when `completed: true` | |
+| `data.phone` | string | Only appears when `completed: true` | |
 
-الأسلم أن تُعرَّف الأربعة الأخيرة nullable وتُقرأ فقط عندما يكون `completed = true`.
+The safest way is to define the last four as nullable and read them only when `completed = true`.
 
 ### `DELETE /api/v1/chats/upload/chunk`
 
@@ -1442,7 +1442,7 @@ data class ApiResponse<T>(
 { "statusCode": 200, "success": true, "message": null, "data": { "discarded": true } }
 ```
 
-### 400 — بيانات غير صالحة
+### 400: invalid data
 
 ```json
 {
@@ -1453,9 +1453,9 @@ data class ApiResponse<T>(
 }
 ```
 
-مفاتيح `errors` هي أسماء الحقول. **ملاحظة**: حتى لو أرسلت الملفات باسم `files[]`، مفتاح الخطأ يكون `file` — لأن السيرفر يوحّد الاسمين إلى `file` قبل التحقق.
+The `errors` keys are the field names. **Note**: even if you send the files as `files[]`, the error key is `file`, because the server merges both names into `file` before validation.
 
-### 403 و 422 و 500 — بلا `data` وبلا `errors`
+### 403, 422 and 500: no `data` and no `errors`
 
 ```json
 {
@@ -1465,37 +1465,37 @@ data class ApiResponse<T>(
 }
 ```
 
-اعرض `message` كما هو للمستخدم — نصّه مترجم وجاهز للعرض.
+Show `message` to the user as it is. Its text is translated and ready to show.
 
-### قاعدة التفريع
+### Branching rule
 
 ```
-success == false            →  اعرض message، وإن كان statusCode == 400 فصّل من errors
-data.completed == false     →  حدّث الـ progress bar فقط
-data.completed == true      →  الملف اكتمل ودخل الـ queue، انتقل للملف التالي
+success == false            →  show message, and if statusCode == 400 add the details from errors
+data.completed == false     →  update the progress bar only
+data.completed == true      →  the file is complete and in the queue, move to the next file
 ```
 
-`queued: true` تعني أن الرسالة دخلت الـ queue، لا أنها وصلت العميل. حالة التسليم تصل لاحقًا في `logs` عبر Pusher أو الـ history (القسم 4).
+`queued: true` means the message entered the queue, not that it reached the customer. The delivery status arrives later in `logs` through Pusher or the history (section 4).
 
-### ⚠️ رسالة النص — الشكل غير مستقر حاليًا
+### ⚠️ Text message: the shape is not stable right now
 
-`POST /api/v1/send-msg` **بدون ملف** (`type=text`) يرجع `data` بثلاثة أشكال مختلفة حسب ما حدث داخليًا:
+`POST /api/v1/send-msg` **without a file** (`type=text`) returns `data` in three different shapes, depending on what happened inside the server:
 
-| الحالة | شكل `data` |
+| Case | `data` shape |
 |---|---|
-| الرسالة دخلت الـ queue | `{queued, contact_id, contact_uuid, phone}` |
-| أُرسلت فورًا ونجحت | `{success: true, data: {messaging_product, contacts[], messages[], chat{…}}}` |
-| أُرسلت فورًا وفشلت | `{success: false, message?}` — ومع ذلك الغلاف يقول `statusCode: 200` و `success: true` |
+| The message entered the queue | `{queued, contact_id, contact_uuid, phone}` |
+| Sent right away and succeeded | `{success: true, data: {messaging_product, contacts[], messages[], chat{…}}}` |
+| Sent right away and failed | `{success: false, message?}`. Even so, the wrapper says `statusCode: 200` and `success: true` |
 
-وتطبيق الجوال لا يرسل `tempMessageId`، فرسائله النصية تسلك المسار الفوري دائمًا — أي الشكلين الثاني والثالث.
+The mobile app does not send `tempMessageId`, so its text messages always take the immediate path, which means the second and third shapes.
 
-هذا خلل حقيقي: لا يمكن كتابة parser واحد لثلاثة أشكال، والفشل يصل بحالة نجاح فلا يمكن اكتشافه.
+This is a real bug: you cannot write one parser for three shapes, and a failure arrives with a success status, so it cannot be detected.
 
-**الإصلاح المقترح**: توحيد `data` لرسالة النص على نفس شكل الملفات:
+**Suggested fix**: make the text message `data` match the files shape:
 
 ```json
 { "statusCode": 200, "success": true, "message": "Message sent successfully",
   "data": { "queued": true, "contact_id": 1, "contact_uuid": "…", "phone": "+9665…" } }
 ```
 
-وإرجاع 422 عند الفشل الحقيقي بدل 200. لم يُنفَّذ بعد لأنه يغيّر شكل رد يستهلكه التطبيق المنشور اليوم.
+And return 422 on a real failure instead of 200. This has not been done yet, because it changes the shape of a response that the released app uses today.

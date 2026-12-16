@@ -88,7 +88,7 @@
                 </div>
             </div>
         </div>
-        <Modal :label="label" :isOpen=isOpenModal>
+        <Modal :label="label" :isOpen=isOpenModal @close="onClose">
             <form @submit.prevent="submitForm()" class="gap-y-4">
                 <h2 class="text-2xl mb-4">{{ $t('Add payment') }}</h2>
                 <p class="text-sm">{{ $t('Add your own custom amount') }}</p>

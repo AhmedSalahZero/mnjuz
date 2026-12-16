@@ -55,7 +55,7 @@
 				</div>
 			</div>
 		</div>
-		<Modal :label="label" :isOpen=isOpenFormModal>
+		<Modal :label="label" :isOpen=isOpenFormModal @close="isOpenFormModal = false">
 			<div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
 				<form @submit.prevent="submitForm()" class="gap-y-4">
 					<div class="grid grid-cols gap-y-4">

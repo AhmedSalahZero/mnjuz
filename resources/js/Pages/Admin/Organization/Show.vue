@@ -122,7 +122,7 @@
             </form>
         </div>
     </AppLayout>
-    <Modal :label="$t('Create transaction')" :isOpen=isOpenFormModal>
+    <Modal :label="$t('Create transaction')" :isOpen=isOpenFormModal @close="isOpenFormModal = false">
         <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
             <form @submit.prevent="submitForm1()" class="">
 

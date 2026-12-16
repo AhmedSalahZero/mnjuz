@@ -44,7 +44,7 @@
     }
 </script>
 <template>
-    <Modal :label="label" :isOpen=modelValue>
+    <Modal :label="label" :isOpen=modelValue @close="onClose">
         <div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
             <form @submit.prevent="submitForm()" class="grid gap-x-6 gap-y-4 sm:grid-cols-6">
                 <template v-for="(input, index) in formInputs" :key="index">
