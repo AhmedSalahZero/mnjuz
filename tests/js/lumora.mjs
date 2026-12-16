@@ -49,9 +49,12 @@ is(servicesLabel(['صبغة', 'قص', 'تسريح']), 'صبغة +2', 'كما ف�
 is(servicesLabel([]), '—', 'بلا خدمات')
 
 const services = [{ id: 'a', employee_ids: ['1', '2'] }, { id: 'b', employee_ids: ['1'] }]
-const staff = [{ id: '1' }, { id: '2' }]
+const staff = [{ id: '1', service_ids: ['a', 'b'] }, { id: '2', service_ids: ['a'] }]
 is(employeesFor(staff, services, ['a', 'b']).map((e) => e.id), ['1'], 'من يقدّم الخدمتين معاً')
 is(employeesFor(staff, services, ['a']).length, 2, 'خدمة واحدة')
+// كما تعرض لامورا مواعيدها (2026-12-16): موظف بلا خدمات مربوطة، وخدمة بلا موظف مربوط.
+is(employeesFor([...staff, { id: '3', service_ids: [] }], services, ['b']).map((e) => e.id), ['1', '3'], 'موظف بلا خدمات مربوطة')
+is(employeesFor([...staff, { id: '3', service_ids: [] }], [...services, { id: 'c', employee_ids: [] }], ['c']).map((e) => e.id), ['3'], 'خدمة بلا موظف مربوط: من لا خدمات له وحده')
 
 const contact = { channel: 'whatsapp', last_inbound_chat_created_at: '2026-12-01' }
 is(showsLumora({ connected: true }, contact), true, 'واتساب ورسالة واردة')

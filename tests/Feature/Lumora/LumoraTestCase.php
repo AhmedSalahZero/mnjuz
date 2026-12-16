@@ -52,6 +52,8 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
     protected array $employees = [];
     protected array $customFields = [];
     protected array $times = [];
+    /** «إجبار العميل على اختيار المختص» مفتوح في لامورا: الحجز بلا employee_id يُرفض. */
+    protected bool $requireEmployee = false;
     /** أسباب الإلغاء كما تعيدها cancellation-reasons. */
     protected array $reasons = [];
     /** ETag كل حجز: يزيد مع كل تغيير. */
@@ -130,6 +132,10 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
             return $client ? $this->data(array_diff_key($client, ['_search' => 1, '_branches' => 1])) : $this->error(404, 'not_found');
         }
         if ($path === '/bookings' && $request->method() === 'POST') {
+            if ($refused = $this->refusedBooking($request->data())) {
+                return $this->error(422, 'validation_failed', ['fields' => $refused]);
+            }
+
             return $this->data($this->booking('new-booking', ['reference' => 'LUM-2026-000001', 'total' => 138]), 201);
         }
         if ($path === '/bookings' && !isset($query['customer_id'])) {
@@ -189,6 +195,31 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
     }
 
     // ------------------------------------------------- الكتابة
+
+    /**
+     * كلامورا (جُرّب 2026-12-16): الحقل الإلزامي الناقص يُرفض باسمه (key)،
+     * والقيمة تُقبل بالـ id. والموظف الناقص يُرفض والـ switch مفتوح.
+     */
+    private function refusedBooking(array $body): array
+    {
+        $refused = [];
+        if ($this->requireEmployee && empty($body['employee_id'])) {
+            $refused['services.0.employee_id'] = ['Choose an employee for this service.'];
+        }
+        foreach ($this->customFields as $field) {
+            if (!($field['is_required'] ?? false) || !($field['is_active'] ?? true) || ($field['is_archived'] ?? false)) {
+                continue;
+            }
+            $key = $field['key'] ?? $field['id'];
+            // جُرّب بالـ id وحده.
+            $value = $body['custom_fields'][$field['id']] ?? null;
+            if ($value === null || $value === '' || $value === false) {
+                $refused["custom_fields.{$key}"] = ['The request could not be completed.'];
+            }
+        }
+
+        return $refused;
+    }
 
     /** POST بمفتاح: نفس المفتاح بنص آخر يُرفض، وبالنص نفسه يعيد الرد الأول. */
     private function keyed(HttpRequest $request, callable $work)

@@ -244,16 +244,6 @@ class LumoraFlowTest extends LumoraTestCase
         $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
     }
 
-    public function test_a_branch_with_required_booking_fields_ends_in_failed(): void
-    {
-        $this->customFields = [['id' => 'f-1', 'name' => 'رقم الهوية', 'type' => 'text', 'is_required' => true, 'is_active' => true]];
-        $this->lumoraFlow();
-
-        $this->receive('احجز');
-
-        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
-    }
-
     public function test_a_telegram_contact_ends_in_failed(): void
     {
         $this->contact->update(['channel' => 'telegram']);
@@ -378,7 +368,7 @@ class LumoraFlowTest extends LumoraTestCase
         $job->handle();
 
         $this->assertSame('booked', LumoraBookingAttempt::sole()->status);
-        $this->assertSame('تم تأكيد حجزك LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م.', $this->lastBody());
+        $this->assertSame('تم تأكيد حجزك LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م. الإجمالي 138.', $this->lastBody());
         $this->assertSame('Lumora: the customer request from the flow was completed (LUM-2026-000001), and the customer got the result.', ChatTicketLog::latest('id')->value('description'));
         $this->assertNotContains('تم LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م (صبغة)', $this->sentBodies());
     }
@@ -450,7 +440,7 @@ class LumoraFlowTest extends LumoraTestCase
 
         $job->failed(new \RuntimeException('worker stopped'));
 
-        $this->assertSame('تم تأكيد حجزك LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م.', $this->lastBody());
+        $this->assertSame('تم تأكيد حجزك LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م. الإجمالي 138.', $this->lastBody());
         $this->assertNotSame('writing', $this->flowSession()?->state['phase'] ?? null);
         $this->assertSame('Lumora: the customer request from the flow was completed (LUM-2026-000001), and the customer got the result.', ChatTicketLog::latest('id')->value('description'));
     }
@@ -690,7 +680,7 @@ class LumoraFlowTest extends LumoraTestCase
 
         $this->pushedJob()->handle();
 
-        $this->assertSame('تم تأكيد حجزك LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م.', $this->lastBody());
+        $this->assertSame('تم تأكيد حجزك LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م. الإجمالي 138.', $this->lastBody());
         $this->assertNotContains('تم LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م (صبغة)', $this->sentBodies());
         $this->assertNull($this->flowSession());
     }
@@ -920,5 +910,420 @@ class LumoraFlowTest extends LumoraTestCase
 
         $metadata['nodes'][1]['data']['config']['service_ids'] = [self::SERVICE];
         $save($metadata)->assertJsonPath('success', true);
+    }
+
+    // ------------------------------------------------- الحقول المخصصة (طلب فواز 2026-12-16)
+
+    private function field(string $id, string $name, string $type, array $merge = []): array
+    {
+        return array_merge(['id' => $id, 'key' => "key-{$id}", 'name' => $name, 'type' => $type, 'help_text' => null, 'options' => null,
+            'allow_multiple' => false, 'is_required' => true, 'is_active' => true, 'is_archived' => false], $merge);
+    }
+
+    /** حتى أول سؤال بعد الوقت. */
+    private function upToTime(): void
+    {
+        $this->receive('احجز');
+        $this->choose('صبغة');
+        $this->choose('الثلاثاء 1/12');
+        $this->choose('5:00 م');
+    }
+
+    public function test_a_required_text_field_is_asked_after_the_time_and_sent_by_its_id(): void
+    {
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text', ['help_text' => 'رقمك في العيادة'])];
+        $this->lumoraFlow();
+
+        $this->upToTime();
+        $this->assertSame("اكتب رقم العميل\nرقمك في العيادة", $this->lastBody());
+
+        $this->receive(' 12345 ');
+        $this->assertSame(['تأكيد', 'تغيير الموعد'], array_column($this->lastChoices(), 'title'));
+        $this->choose('تأكيد');
+
+        $this->assertSame(['f-1' => '12345'], $this->posts('/bookings')[0]->data()['custom_fields']);
+        $this->assertSame('تم LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م (صبغة)', $this->lastBody());
+    }
+
+    public function test_choice_agreement_and_date_fields_are_asked_one_by_one(): void
+    {
+        $this->customFields = [
+            $this->field('f-1', 'نوع الشعر', 'select', ['options' => [['value' => 'short', 'label' => 'قصير'], ['value' => 'long', 'label' => 'طويل']]]),
+            $this->field('f-2', 'الموافقة على الشروط', 'checkbox'),
+            $this->field('f-3', 'تاريخ الميلاد', 'date'),
+            $this->field('f-4', 'وقت الوصول', 'time'),
+            $this->field('f-5', 'البريد', 'email'),
+            $this->field('f-6', 'ملاحظة', 'text', ['is_required' => false]),
+        ];
+        $this->lumoraFlow();
+
+        $this->upToTime();
+        $this->assertSame('اختر نوع الشعر', $this->lastBody());
+        $this->choose('طويل');
+        $this->assertSame('الموافقة على الشروط', $this->lastBody());
+        $this->assertSame(['أوافق', 'لا أوافق'], array_column($this->lastChoices(), 'title'));
+        $this->choose('أوافق');
+        $this->assertSame("اكتب تاريخ الميلاد\nبهذا الشكل: 25/12/1995", $this->lastBody());
+        $this->receive('14/3/1995');
+        $this->assertSame("اكتب وقت الوصول\nبهذا الشكل: 17:30", $this->lastBody());
+        $this->receive('9:05');
+        $this->receive('sara@example.com');
+        $this->choose('تأكيد');
+
+        $this->assertSame(['f-1' => 'long', 'f-2' => true, 'f-3' => '1995-03-14', 'f-4' => '09:05', 'f-5' => 'sara@example.com'],
+            $this->posts('/bookings')[0]->data()['custom_fields']);
+    }
+
+    public function test_a_wrong_answer_is_asked_again_up_to_three_times(): void
+    {
+        $this->customFields = [$this->field('f-1', 'تاريخ الميلاد', 'date')];
+        $this->lumoraFlow();
+        $this->upToTime();
+
+        $this->receive('أمس');
+        $this->assertSame("الإجابة غير صحيحة.\n\nاكتب تاريخ الميلاد\nبهذا الشكل: 25/12/1995", $this->lastBody());
+        $this->receive('31/2/1995');
+        $this->assertSame('field', $this->flowSession()->state['phase']);
+        $this->receive('لا أعرف');
+
+        $this->assertSame([], $this->posts('/bookings'));
+        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
+    }
+
+    public function test_a_wrong_answer_then_a_right_one_goes_on(): void
+    {
+        $this->customFields = [$this->field('f-1', 'البريد', 'email')];
+        $this->lumoraFlow();
+        $this->upToTime();
+
+        $this->receive('sara@');
+        $this->receive('sara@example.com');
+        $this->choose('تأكيد');
+
+        $this->assertSame(['f-1' => 'sara@example.com'], $this->posts('/bookings')[0]->data()['custom_fields']);
+    }
+
+    public function test_not_agreeing_to_a_required_checkbox_ends_in_failed(): void
+    {
+        $this->customFields = [$this->field('f-1', 'الموافقة على الشروط', 'checkbox')];
+        $this->lumoraFlow();
+        $this->upToTime();
+
+        $this->choose('لا أوافق');
+
+        $this->assertSame([], $this->posts('/bookings'));
+        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
+    }
+
+    /** ملف أو موقع أو أكثر من اختيار: لا يُسأل من واتساب. */
+    public function test_a_required_field_the_flow_cannot_ask_ends_in_failed(): void
+    {
+        $this->customFields = [$this->field('f-1', 'صورة الهوية', 'file')];
+        $this->lumoraFlow();
+
+        $this->receive('احجز');
+
+        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
+        $this->as($this->owner)->getJson('/automation/flows/lumora/services?branch_id=' . self::BRANCH)->assertJsonPath('required_fields', true);
+    }
+
+    public function test_the_editor_does_not_warn_about_fields_the_flow_asks(): void
+    {
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text')];
+
+        $this->as($this->owner)->getJson('/automation/flows/lumora/services?branch_id=' . self::BRANCH)->assertJsonPath('required_fields', false);
+    }
+
+    /** الحقل صار إلزامياً بعد ما قرأنا الحقول: لامورا ترفضه باسمه، فيُسأل ويُعاد الإرسال. */
+    public function test_a_field_lumora_refuses_is_asked_and_the_booking_is_sent_again(): void
+    {
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text')];
+
+        $this->choose('تأكيد');
+        $this->assertSame('اكتب رقم العميل', $this->lastBody());
+        $this->assertSame(['custom_fields.key-f-1'], LumoraBookingAttempt::sole()->result['refused']);
+
+        $this->receive('777');
+
+        $posts = $this->posts('/bookings');
+        $this->assertCount(2, $posts);
+        $this->assertSame(['f-1' => '777'], $posts[1]->data()['custom_fields']);
+        $this->assertSame('تم LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م (صبغة)', $this->lastBody());
+    }
+
+    public function test_a_field_refused_twice_ends_in_failed(): void
+    {
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text')];
+        $this->choose('تأكيد');
+        $this->when('POST', '/bookings', fn () => $this->error(422, 'validation_failed', ['fields' => ['custom_fields.key-f-1' => ['The request could not be completed.']]]));
+
+        $this->receive('777');
+
+        $this->assertCount(2, $this->posts('/bookings'));
+        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
+    }
+
+    // ------------------------------------------------- المختص حسب رد لامورا
+
+    public function test_without_a_chosen_employee_the_booking_goes_without_one(): void
+    {
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->choose('تأكيد');
+
+        $this->assertArrayNotHasKey('employee_id', $this->posts('/bookings')[0]->data());
+        $this->assertSame('booked', LumoraBookingAttempt::sole()->status);
+    }
+
+    /** «إجبار العميل على اختيار المختص» مفتوح: لامورا ترفض، فيختار من الفاضيين في الوقت نفسه. */
+    public function test_lumora_asking_for_an_employee_lists_the_free_ones_then_books(): void
+    {
+        $this->requireEmployee = true;
+        // هند لا تقدّم الصبغة، وأحمد بلا خدمات مربوطة (كـ «Ahmed Salah» في فرع جدة)، و«stopped» موقوف.
+        $this->employees[] = ['id' => 'ahmed', 'name' => 'أحمد', 'title' => null, 'is_active' => true, 'service_ids' => []];
+        $this->times = [['time' => '17:00', 'start_at' => '2026-12-03T17:00:00+03:00', 'employee_ids' => ['ahmed', self::EMPLOYEE_2, self::EMPLOYEE, 'stopped']]];
+        $this->lumoraFlow();
+        $this->upToConfirm();
+
+        $this->choose('تأكيد');
+        $this->assertSame("يتطلب هذا الحجز اختيار الموظف.\n\nاختر الموظف أو المختص", $this->lastBody());
+        // المربوط بالخدمة أولاً، ثم من بلا خدمات مربوطة.
+        $this->assertSame(['منى', 'أحمد'], array_column($this->lastChoices(), 'title'));
+
+        $this->choose('أحمد');
+
+        $posts = $this->posts('/bookings');
+        $this->assertCount(2, $posts);
+        $this->assertSame('ahmed', $posts[1]->data()['employee_id']);
+        $this->assertSame('تم LUM-2026-000001 يوم الأحد 20 ديسمبر الساعة 8:30 م (صبغة)', $this->lastBody());
+    }
+
+    public function test_an_employee_refused_after_choosing_one_ends_in_failed(): void
+    {
+        $this->requireEmployee = true;
+        $this->lumoraFlow(['choose_employee' => true]);
+        $this->receive('احجز');
+        $this->choose('قص شعر');
+        $this->choose('هند');
+        $this->choose('الثلاثاء 1/12');
+        $this->choose('5:00 م');
+        $this->when('POST', '/bookings', fn () => $this->error(422, 'validation_failed', ['fields' => ['services.0.employee_id' => ['Choose an employee for this service.']]]));
+
+        $this->choose('تأكيد');
+
+        $this->assertCount(1, $this->posts('/bookings'));
+        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
+    }
+
+    public function test_no_free_employee_left_at_that_time_asks_for_another_time(): void
+    {
+        $this->requireEmployee = true;
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->times = [];
+
+        $this->choose('تأكيد');
+
+        $this->assertContains('هذا الوقت لم يعد متاحاً. اختر وقتاً آخر.', $this->sentBodies());
+        $this->assertSame('day', $this->flowSession()->state['phase']);
+    }
+
+    /** العميل ترك الخطوة قبل الرد: لا سؤال بعد انتهاء الجلسة، بل «تعذّر». */
+    public function test_an_employee_refusal_after_the_customer_left_tells_the_customer(): void
+    {
+        Queue::fake();
+        $this->requireEmployee = true;
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->choose('تأكيد');
+        $job = null;
+        Queue::assertPushed(LumoraFlowWriteJob::class, function ($pushed) use (&$job) {
+            $job = $pushed;
+
+            return true;
+        });
+
+        FlowUserData::where('contact_id', $this->contact->id)->delete();
+        $job->handle();
+
+        $this->assertSame('عذراً، لم نتمكن من إكمال طلبك. سيتواصل معك فريقنا.', $this->lastBody());
+    }
+
+    /** خدمة بلا موظف مربوط في لامورا («قص شعر» في فرع جدة): تظهر وتُحجز بمن تعرضه لامورا. */
+    public function test_a_service_without_linked_employees_is_offered_by_lumora_availability(): void
+    {
+        // كلامورا: الربط من الجهتين، و«قص شعر» في جدة تعرض «Ahmed Salah» (بلا خدمات) وحده، لا «Sales».
+        $this->services[1]['employee_ids'] = [];
+        $this->employees[0]['service_ids'] = [self::SERVICE];
+        $this->employees[] = ['id' => 'ahmed', 'name' => 'أحمد', 'title' => null, 'is_active' => true, 'service_ids' => []];
+        $this->times = [['time' => '17:00', 'start_at' => '2026-12-03T17:00:00+03:00', 'employee_ids' => ['ahmed']]];
+        $this->lumoraFlow(['choose_employee' => true]);
+
+        $this->receive('احجز');
+        $this->assertSame(['قص شعر', 'صبغة'], array_column($this->lastChoices(), 'title'));
+        $this->choose('صبغة');
+        $this->assertSame(['أحمد', 'أي موظف'], array_column($this->lastChoices(), 'title'));
+        $this->choose('أحمد');
+        $this->choose('الثلاثاء 1/12');
+        $this->choose('5:00 م');
+        $this->choose('تأكيد');
+
+        $this->assertSame('ahmed', $this->posts('/bookings')[0]->data()['employee_id']);
+    }
+
+    // ------------------------------------------------- السعر من لامورا
+
+    public function test_the_service_list_has_no_list_price_and_the_total_comes_from_lumora(): void
+    {
+        $this->makeFlow([
+            $this->startNode('keywords', 'احجز'),
+            $this->actionNode('2', 'lumora', ['mode' => 'book', 'branch_id' => self::BRANCH, 'service_ids' => [self::SERVICE, self::SERVICE_2], 'choose_employee' => false, 'intro' => '', 'language' => 'ar']),
+            $this->textNode('3', 'الإجمالي {lumora_total}'),
+            $this->textNode('4', 'نعتذر'),
+        ], [['1', '2'], ['2', '3', 'done'], ['2', '4', 'failed']]);
+
+        $this->receive('احجز');
+        $rows = collect($this->sentMessages())->last(fn ($m) => ($m['type'] ?? null) === 'interactive')['interactive']['action']['sections'][0]['rows'];
+        $this->assertSame([], array_filter(array_column($rows, 'description')));
+
+        $this->choose('صبغة');
+        $this->choose('الثلاثاء 1/12');
+        $this->choose('5:00 م');
+        $this->choose('تأكيد');
+
+        $this->assertSame('الإجمالي 138', $this->lastBody());
+    }
+
+    // ------------------------------------------------- مراجعة الفرع (الجولة الأولى)
+
+    /** «تعذّر» غير موصول ولامورا طلبت موظفاً بعد ما اختارت سارة موظفة: اعتذار وسطر للموظف، لا صمت. */
+    public function test_a_refusal_after_resuming_tells_the_customer_when_failed_is_not_connected(): void
+    {
+        Queue::fake();
+        $this->requireEmployee = true;
+        $this->makeFlow([
+            $this->startNode('keywords', 'احجز'),
+            $this->actionNode('2', 'lumora', ['mode' => 'book', 'branch_id' => self::BRANCH, 'service_ids' => [self::SERVICE, self::SERVICE_2], 'choose_employee' => true, 'intro' => '', 'language' => 'ar']),
+            $this->textNode('3', 'تم {lumora_reference}'),
+        ], [['1', '2'], ['2', '3', 'done']]);
+        $this->receive('احجز');
+        $this->choose('قص شعر');
+        $this->choose('هند');
+        $this->choose('الثلاثاء 1/12');
+        $this->choose('5:00 م');
+        $this->choose('تأكيد');
+        $this->when('POST', '/bookings', fn () => $this->error(422, 'validation_failed', ['fields' => ['services.0.employee_id' => ['Choose an employee for this service.']]]));
+
+        $this->pushedJob()->handle();
+
+        $this->assertSame('عذراً، لم نتمكن من إكمال طلبك. سيتواصل معك فريقنا.', $this->lastBody());
+        $this->assertSame('Lumora: the customer request from the flow could not be completed, and the customer got an apology.', ChatTicketLog::latest('id')->value('description'));
+        $this->assertNull($this->flowSession());
+    }
+
+    /** حقل ملف صار إلزامياً أثناء الحجز ورفضته لامورا: لا يُسأل نصاً، بل «تعذّر» فوراً. */
+    public function test_a_refused_field_the_flow_cannot_ask_ends_in_failed_at_once(): void
+    {
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->customFields = [$this->field('f-1', 'صورة الهوية', 'file')];
+
+        $this->choose('تأكيد');
+
+        $this->assertNotContains('اكتب صورة الهوية', $this->sentBodies());
+        $this->assertCount(1, $this->posts('/bookings'));
+        $this->assertSame('نعتذر، سيتواصل معك فريقنا', $this->lastBody());
+    }
+
+    /** بعد إعادة السؤال والإرسال أُخذ الوقت: الوقت الجديد يُعرض للتأكيد ولا يُرسل وحده. */
+    public function test_a_new_time_after_a_field_resend_is_confirmed_again(): void
+    {
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text')];
+        $this->choose('تأكيد');
+        $this->when('POST', '/bookings', fn () => $this->error(409, 'slot_unavailable'));
+        $this->receive('777');
+        $this->assertSame('اختر اليوم', $this->lastBody());
+        $this->override = null;
+
+        $this->choose('الثلاثاء 1/12');
+        $this->choose('5:00 م');
+
+        $this->assertCount(2, $this->posts('/bookings'));
+        $this->assertSame(['تأكيد', 'تغيير الموعد'], array_column($this->lastChoices(), 'title'));
+    }
+
+    /** كلمة مسار آخر أثناء سؤال مكتوب: المسار الآخر يبدأ، ولا تُحفظ إجابة. */
+    public function test_another_flow_keyword_wins_over_a_typed_field(): void
+    {
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text')];
+        $this->lumoraFlow();
+        $this->makeFlow([$this->startNode('keywords', 'menu'), $this->textNode('2', 'القائمة الرئيسية')], [['1', '2']]);
+        $this->upToTime();
+
+        $this->receive('menu');
+
+        $this->assertSame('القائمة الرئيسية', $this->lastBody());
+        $this->assertSame([], $this->posts('/bookings'));
+    }
+
+    /** جملة فيها كلمة مسار («موعد») إجابةٌ للحقل، لا بداية مسار: الكلمة وحدها هي التي تسبق السؤال. */
+    public function test_an_answer_that_contains_a_keyword_is_kept_as_the_answer(): void
+    {
+        $this->customFields = [$this->field('f-1', 'ملاحظات', 'textarea')];
+        $this->lumoraFlow([], 'احجز,موعد');
+        $this->upToTime();
+
+        $this->receive('هذا أول موعد لي عندكم');
+        $this->assertSame(['تأكيد', 'تغيير الموعد'], array_column($this->lastChoices(), 'title'));
+        $this->choose('تأكيد');
+
+        $this->assertSame(['f-1' => 'هذا أول موعد لي عندكم'], $this->posts('/bookings')[0]->data()['custom_fields']);
+    }
+
+    /** الحقل صار إلزامياً وانتهت ذاكرة الحقول قبل الإرسال: يُسأل قبل أي طلب للامورا. */
+    public function test_a_field_found_before_sending_is_asked_without_a_request(): void
+    {
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->customFields = [$this->field('f-1', 'رقم العميل', 'text')];
+        \Illuminate\Support\Facades\Cache::flush();
+
+        $this->choose('تأكيد');
+        $this->assertSame('اكتب رقم العميل', $this->lastBody());
+        $this->assertSame([], $this->posts('/bookings'));
+
+        $this->receive('777');
+        $this->assertSame(['f-1' => '777'], $this->posts('/bookings')[0]->data()['custom_fields']);
+        $this->assertSame('booked', LumoraBookingAttempt::latest('id')->value('status'));
+    }
+
+    public function test_typed_answers_are_read_like_lumora_takes_them(): void
+    {
+        $cases = [
+            ['url', 'salon.example.com', 'https://salon.example.com'],
+            ['url', 'https://salon.example.com/a', 'https://salon.example.com/a'],
+            ['url', 'لا يوجد', null],
+            ['phone', '٠٥٠ ١٢٣-٤٥٦٧', '0501234567'],
+            ['phone', '+966 (50) 1234567', '+966501234567'],
+            ['phone', '123', null],
+            ['date', '١٤/٣/١٩٩٥', '1995-03-14'],
+            ['date', '1995-03-14', '1995-03-14'],
+            ['date', '31/2/1995', null],
+            ['time', '٩:٠٥', '09:05'],
+            ['time', '24:00', null],
+            ['datetime', '25/12/2026 17:30', '2026-12-25 17:30'],
+            ['datetime', '25/12/2026', null],
+            ['email', 'sara@example.com', 'sara@example.com'],
+            ['text', '   ', null],
+        ];
+        foreach ($cases as [$type, $message, $expected]) {
+            $this->assertSame($expected, \App\Services\Lumora\LumoraFlowAction::typedValue($type, $message), "{$type}: {$message}");
+        }
     }
 }

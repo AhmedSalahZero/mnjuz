@@ -79,11 +79,18 @@ class LumoraFlowWriteJob implements ShouldQueue
             return;
         }
 
+        $refused = [];
         try {
-            [$outcome, $booking] = $this->run($contact, $connection);
+            [$outcome, $booking, $refused] = $this->run($contact, $connection) + [2 => []];
         } catch (LumoraException|ValidationException $e) {
             Log::warning('Lumora flow write failed', ['contact_id' => $this->contactId, 'error' => $e instanceof LumoraException ? ($e->apiCode ?? $e->state) : 'validation']);
             [$outcome, $booking] = [$e instanceof LumoraException && in_array($e->state, [LumoraException::DOWN, LumoraException::BUSY], true) ? 'again' : LumoraFlowAction::FAILED, null];
+
+            // حقل صار إلزامياً بعد أن سُئل العميل: يُسأل قبل الإرسال.
+            $keys = $e instanceof ValidationException ? array_keys($e->errors()) : [];
+            if ($this->write['mode'] === 'book' && $keys !== [] && collect($keys)->every(fn ($k) => str_starts_with($k, 'custom_fields.'))) {
+                [$outcome, $refused] = [LumoraFlowAction::REFIELD, $keys];
+            }
         }
 
         if ($outcome === 'again') {
@@ -102,7 +109,7 @@ class LumoraFlowWriteJob implements ShouldQueue
             }
         }
 
-        $values = $booking !== null ? LumoraFlowAction::values($connection, (string) $this->write['branch'], $booking, $this->locale()) : [];
+        $values = $booking !== null ? LumoraFlowAction::values($connection, (string) $this->write['branch'], $booking, $this->locale()) : ($refused !== [] ? ['refused' => $refused] : []);
         $this->finish($outcome, $values, $contact);
     }
 
@@ -205,6 +212,9 @@ class LumoraFlowWriteJob implements ShouldQueue
                     'employee' => $this->write['employee'] ?? null,
                     'start_at' => $this->write['start_at'],
                     'form_key' => $this->write['form_key'],
+                    'custom_fields' => (array) ($this->write['custom_fields'] ?? []),
+                    // مهمة من قبل هذا التغيير لا تحمله: تختار أول موظف فاضٍ كما كانت.
+                    'lumora_picks' => (bool) ($this->write['lumora_picks'] ?? false),
                 ]);
 
                 // الخانات مشغولة (مزامنة أو أحداث): الطلب لم يخرج. تُحذف
@@ -215,6 +225,15 @@ class LumoraFlowWriteJob implements ShouldQueue
 
                     return ['again', null];
                 }
+            }
+
+            // لامورا رفضت خانات بعينها: موظف ناقص، أو حقل مخصص.
+            $refused = (array) ($answer['refused'] ?? []);
+            if ($answer['state'] === 'refused' && collect($refused)->contains(fn ($k) => preg_match('/^(services\.\d+\.)?employee_id$/', (string) $k))) {
+                return [LumoraFlowAction::PICK_EMPLOYEE, null, $refused];
+            }
+            if ($answer['state'] === 'refused' && $refused !== [] && collect($refused)->every(fn ($k) => str_starts_with((string) $k, 'custom_fields.'))) {
+                return [LumoraFlowAction::REFIELD, null, $refused];
             }
 
             return match ($answer['state']) {
@@ -293,13 +312,17 @@ class LumoraFlowWriteJob implements ShouldQueue
             // الجلسة، والعميل يعرف النتيجة برسالة قصيرة.
             if ($continueFlow && !$limitReached && Flow::whereKey($this->flowId)->where('status', 'active')->exists() && $flows->hasLumoraExit($session, $outcome)) {
                 Cache::put($this->sendingKey(), true, now()->addDay());
-                $flows->continueAfterLumora($this->contactId, $session, $outcome, $values);
-                $this->told();
+                $continued = $flows->continueAfterLumora($this->contactId, $session, $outcome, $values);
+                // عاد إلى سؤال فانتهى بـ«تعذّر» غير موصول: الاعتذار من هنا كما في غيره.
+                if ($continued !== LumoraFlowAction::FAILED) {
+                    $this->told();
 
-                return;
+                    return;
+                }
+                $outcome = LumoraFlowAction::FAILED;
+            } else {
+                FlowUserData::whereKey($session->id)->delete();
             }
-
-            FlowUserData::whereKey($session->id)->delete();
         }
 
         if ($contact === null) {
@@ -316,13 +339,15 @@ class LumoraFlowWriteJob implements ShouldQueue
             return;
         }
 
-        if ($outcome === LumoraFlowAction::RETIME) {
+        if (in_array($outcome, LumoraFlowAction::RESUMES, true)) {
             $outcome = LumoraFlowAction::FAILED;
         }
 
         $text = $outcome === LumoraFlowAction::DONE
             ? match ($this->write['mode']) {
-                'book' => __('Your booking :reference is confirmed for :date at :time.', $values, $this->locale()),
+                'book' => ($values['total'] ?? '') !== ''
+                    ? __('Your booking :reference is confirmed for :date at :time. Total: :total.', $values, $this->locale())
+                    : __('Your booking :reference is confirmed for :date at :time.', $values, $this->locale()),
                 'reschedule' => __('Your booking :reference was moved to :date at :time.', $values, $this->locale()),
                 default => __('Your booking :reference was cancelled.', $values, $this->locale()),
             }

@@ -81,7 +81,9 @@ export function servicesLabel(services) {
 export function employeesFor(employees, services, chosen) {
     const picked = services.filter((service) => chosen.includes(service.id))
 
-    return employees.filter((employee) => picked.every((service) => service.employee_ids.includes(employee.id)))
+    // كـ LumoraBooking::ableEmployees: المربوط بالخدمات كلها، أو من لا خدمات مربوطة له.
+    return employees.filter((employee) => (employee.service_ids || []).length === 0
+        || picked.every((service) => (service.employee_ids || []).includes(employee.id)))
 }
 
 /** الزرّ: واتساب، ربط موجود، والعميل راسلنا. الخادم يفحص ذلك كله من جديد. */

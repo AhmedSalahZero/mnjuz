@@ -32,6 +32,12 @@ class LumoraFlowAction
     public const UNMATCHED = 'unmatched';
     /** الكتابة رُفضت لأن الوقت أُخذ أو يتداخل مع حجز للعميل: يختار وقتاً آخر. */
     public const RETIME = 'retime';
+    /** لامورا طلبت موظفاً («إجبار العميل على اختيار المختص» مفتوح): يختار من الفاضيين. */
+    public const PICK_EMPLOYEE = 'pick_employee';
+    /** لامورا رفضت حقلاً مخصصاً: يُسأل من جديد ويُعاد الإرسال. */
+    public const REFIELD = 'refield';
+    /** نتائج كتابة يعود بها العميل إلى سؤال، إن كان ما زال ينتظر. */
+    public const RESUMES = [self::RETIME, self::PICK_EMPLOYEE, self::REFIELD];
 
     public const MODES = ['book', 'reschedule', 'cancel', 'list'];
     public const MAX_SERVICES = 10;
@@ -45,6 +51,12 @@ class LumoraFlowAction
     private const MORE = '__more';
     private const ANY = '__any';
     private const CHANGEABLE = ['pending', 'confirmed'];
+    /** حقول يكتبها العميل، وما عداها يختار من قائمة أو زرين. */
+    private const TYPED_FIELDS = ['text', 'textarea', 'url', 'email', 'phone', 'date', 'time', 'datetime'];
+    /** واتساب يقبل 10 صفوف في القائمة. */
+    private const MAX_FIELD_OPTIONS = 10;
+    /** إجابة غير صحيحة لحقل: تُسأل حتى 3 مرات. */
+    private const FIELD_TRIES = 3;
     /** الخطوة دخلت ولم تسأل بعد: رسالة في هذه اللحظة لا تُنهي المسار. */
     public const STARTING = 'starting';
     /** فوق مهلة مهمة الكتابة: لم تُبلغ بشيء، فالعميل يُحرَّر. */
@@ -121,6 +133,14 @@ class LumoraFlowAction
             return $this->sorry();
         }
 
+        // حقل يكتبه العميل: الرسالة نفسها هي الإجابة.
+        $typed = $this->typedField();
+        if ($typed !== null && !($replyId !== null && preg_match('/^lf\d+_\d+$/', $replyId))) {
+            $value = self::typedValue($typed['type'], $message);
+
+            return $value === null ? self::UNMATCHED : $this->guard(fn () => $this->afterField($value));
+        }
+
         $index = $this->choice($message, $replyId);
         if ($index === 'stale') {
             return self::WAITING;
@@ -143,18 +163,31 @@ class LumoraFlowAction
         return $this->guard(fn () => $this->askDays(null));
     }
 
-    /** رد لا يطابق: يُعاد السؤال مرة، وفي الثانية «تعذّر». */
+    /** رد لا يطابق: يُعاد السؤال مرة (وللحقل مرتين)، وبعدها «تعذّر». */
     public function unmatched(): string
     {
         $question = $this->state['question'] ?? null;
-        if ((int) ($this->state['tries'] ?? 0) >= 1 || !is_array($question)) {
+        $isField = ($this->state['phase'] ?? null) === 'field';
+        $tries = (int) ($this->state['tries'] ?? 0);
+        if ($tries >= ($isField ? self::FIELD_TRIES - 1 : 1) || !is_array($question)) {
             return $this->finish(self::FAILED);
         }
 
-        $this->state['tries'] = 1;
+        $this->state['tries'] = $tries + 1;
         $this->save();
+        $body = $isField ? mb_substr(__('The answer is not valid.', [], $this->locale) . "\n\n" . $question['body'], 0, 1024) : $question['body'];
 
-        return ($this->send)($question['type'], $question['body'], $question['buttons'], $question['label']) ? self::WAITING : $this->finish(self::FAILED);
+        return ($this->send)($question['type'], $body, $question['buttons'], $question['label']) ? self::WAITING : $this->finish(self::FAILED);
+    }
+
+    /** نتيجة الكتابة تعيد العميل إلى سؤال: وقت آخر، أو موظف، أو حقل رفضته لامورا. */
+    public function resume(string $outcome, array $values): string
+    {
+        return match ($outcome) {
+            self::PICK_EMPLOYEE => $this->guard(fn () => $this->askFreeEmployee()),
+            self::REFIELD => $this->guard(fn () => $this->askRefused(array_map('strval', (array) ($values['refused'] ?? [])))),
+            default => $this->retime(),
+        };
     }
 
     private function answer(string $phase, mixed $value): string
@@ -163,7 +196,9 @@ class LumoraFlowAction
             'service' => $this->afterService((string) $value),
             'employee' => $this->askDays(null, $value === self::ANY ? null : (string) $value),
             'day' => $value === self::MORE ? $this->askDays((string) $this->state['more_from']) : $this->askTimes((string) $value, 0),
-            'time' => $value === self::MORE ? $this->askTimes((string) $this->state['date'], (int) $this->state['offset'] + self::PAGE) : $this->askConfirm((string) $value),
+            'time' => $value === self::MORE ? $this->askTimes((string) $this->state['date'], (int) $this->state['offset'] + self::PAGE) : $this->afterTime((string) $value),
+            'field' => $this->afterField($value),
+            'free_employee' => $this->afterFreeEmployee((string) $value),
             'booking' => $this->afterBooking((array) $value),
             'reason' => $this->askConfirm(null, (string) $value),
             'confirm' => match ($value) {
@@ -180,8 +215,8 @@ class LumoraFlowAction
     private function startBooking(): string
     {
         $options = $this->booking()->options($this->branchId());
-        // حقل إلزامي لا يسأله الـ flow: الحجز يتم من الموظف.
-        if ($options['fields'] !== [] || $options['blocked']) {
+        // حقل إلزامي لا يُسأل من واتساب (ملف، موقع، أكثر من اختيار): الحجز يتم من الموظف.
+        if ($options['blocked'] || !self::canAsk($options['fields'])) {
             Log::info('Lumora flow booking needs required fields', ['contact_id' => $this->contact->id]);
 
             return $this->finish(self::FAILED);
@@ -195,14 +230,16 @@ class LumoraFlowAction
 
         $this->state['mode'] = 'book';
         $this->state['catalog'] = array_map(fn ($s) => ['id' => (string) $s['id'], 'name' => (string) $s['name']], $services);
+        $this->state['fields'] = self::fieldsToAsk($options['fields']);
+        $this->state['answers'] = [];
 
         if (count($services) === 1) {
             return $this->afterService((string) $services[0]['id'], true);
         }
 
+        // بلا سعر: سعر القائمة لا يعرف خصم لامورا ولا سعر اليوم، والإجمالي يأتي مع الحجز.
         return $this->ask('service', 'interactive list', $this->intro(__('Choose the service', [], $this->locale)), array_map(fn ($s) => [
             't' => $s['name'],
-            'd' => $s['price'] !== null ? (string) $s['price'] : null,
             'v' => (string) $s['id'],
         ], $services));
     }
@@ -217,8 +254,7 @@ class LumoraFlowAction
         }
 
         $options = $this->booking()->options($this->branchId());
-        $service = collect($options['services'])->firstWhere('id', $serviceId);
-        $able = array_values(array_filter($options['employees'], fn ($e) => in_array($e['id'], $service['employee_ids'] ?? [], true)));
+        $able = LumoraBooking::ableEmployees($options['employees'], $options['services'], [$serviceId]);
 
         $rows = array_map(fn ($e) => ['t' => $e['name'], 'v' => (string) $e['id']], array_slice($able, 0, self::PAGE));
         $rows[] = ['t' => __('Any employee', [], $this->locale), 'v' => self::ANY];
@@ -374,6 +410,223 @@ class LumoraFlowAction
         return $this->ask('time', 'interactive list', __('Choose the time', [], $this->locale), $rows);
     }
 
+    // ───────────────────── الحقول المخصصة ─────────────────────
+
+    private function afterTime(string $startAt): string
+    {
+        $this->state['start_at'] = $startAt;
+
+        return $this->askField(0);
+    }
+
+    /** الحقل رقم $i، أو ما بعده مما لم يُجب. وبعد آخرها: التأكيد، أو الإرسال من جديد. */
+    private function askField(int $i): string
+    {
+        $fields = $this->state['fields'] ?? [];
+        while (isset($fields[$i]) && array_key_exists($fields[$i]['id'], (array) ($this->state['answers'] ?? []))) {
+            $i++;
+        }
+        if (!isset($fields[$i])) {
+            return !empty($this->state['resend']) ? $this->write() : $this->askConfirm(null);
+        }
+
+        $this->state['field_i'] = $i;
+        $field = $fields[$i];
+
+        return match ($field['type']) {
+            'select', 'radio' => $this->ask('field', 'interactive list', $this->fieldBody(__('Choose :name', ['name' => $field['name']], $this->locale), $field),
+                array_map(fn ($o) => ['t' => $o['label'], 'v' => $o['value']], $field['options'])),
+            'checkbox' => $this->ask('field', 'interactive buttons', $this->fieldBody($field['name'], $field),
+                [['t' => __('I agree', [], $this->locale), 'v' => 'yes'], ['t' => __('I do not agree', [], $this->locale), 'v' => 'no']]),
+            default => $this->askTyped($field),
+        };
+    }
+
+    private function askTyped(array $field): string
+    {
+        $example = match ($field['type']) {
+            'date' => '25/12/1995',
+            'time' => '17:30',
+            'datetime' => '25/12/2026 17:30',
+            default => null,
+        };
+        $body = $this->fieldBody(__('Write :name', ['name' => $field['name']], $this->locale), $field)
+            . ($example !== null ? "\n" . __('In this format: :example', ['example' => $example], $this->locale) : '');
+        $body = mb_substr($body, 0, 1024);
+
+        if (!$this->text($body)) {
+            return $this->finish(self::FAILED);
+        }
+
+        $this->state = array_merge($this->state, [
+            'phase' => 'field',
+            'step' => (int) ($this->state['step'] ?? 0) + 1,
+            'tries' => 0,
+            'options' => [],
+            'question' => ['type' => 'text', 'body' => $body, 'buttons' => [], 'label' => null],
+        ]);
+        $this->save();
+
+        return self::WAITING;
+    }
+
+    private function afterField(mixed $value): string
+    {
+        $i = (int) ($this->state['field_i'] ?? 0);
+        $field = $this->state['fields'][$i] ?? null;
+        if ($field === null) {
+            return $this->finish(self::FAILED);
+        }
+        // لامورا ترفض حقل موافقة إلزامياً غير مُعلَّم.
+        if ($field['type'] === 'checkbox') {
+            if ($value !== 'yes') {
+                return $this->finish(self::FAILED);
+            }
+            $value = true;
+        }
+
+        $answers = (array) ($this->state['answers'] ?? []);
+        $answers[$field['id']] = $value;
+        $this->state['answers'] = $answers;
+
+        return $this->askField($i + 1);
+    }
+
+    /** الحقل الذي يكتبه العميل الآن، إن كان السؤال الحالي حقلاً مكتوباً. */
+    private function typedField(): ?array
+    {
+        if (($this->state['phase'] ?? null) !== 'field') {
+            return null;
+        }
+        $field = $this->state['fields'][(int) ($this->state['field_i'] ?? 0)] ?? null;
+
+        return is_array($field) && in_array($field['type'], self::TYPED_FIELDS, true) ? $field : null;
+    }
+
+    /** الإجابة بالشكل الذي تقبله لامورا (كشاشة المحادثة)، أو null إن لم تصح. */
+    public static function typedValue(string $type, string $message): ?string
+    {
+        $text = trim($message);
+        // أرقام عربية مثل ١٤/٣/١٩٩٥.
+        $plain = strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
+        $date = function (string $value): ?string {
+            if (preg_match('#^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$#', $value, $m) && checkdate((int) $m[2], (int) $m[1], (int) $m[3])) {
+                return sprintf('%04d-%02d-%02d', $m[3], $m[2], $m[1]);
+            }
+            if (preg_match('#^(\d{4})-(\d{1,2})-(\d{1,2})$#', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                return sprintf('%04d-%02d-%02d', $m[1], $m[2], $m[3]);
+            }
+
+            return null;
+        };
+        $time = fn (string $value): ?string => preg_match('/^(\d{1,2})[:.](\d{2})$/', $value, $m) && (int) $m[1] < 24 && (int) $m[2] < 60
+            ? sprintf('%02d:%02d', $m[1], $m[2]) : null;
+
+        return match ($type) {
+            'email' => filter_var($text, FILTER_VALIDATE_EMAIL) !== false ? $text : null,
+            'url' => filter_var(preg_match('#^https?://#i', $text) ? $text : "https://{$text}", FILTER_VALIDATE_URL) !== false && str_contains($text, '.')
+                ? (preg_match('#^https?://#i', $text) ? $text : "https://{$text}") : null,
+            'phone' => preg_match('/^\+?\d{7,15}$/', preg_replace('/[\s\-()]/', '', $plain)) ? preg_replace('/[\s\-()]/', '', $plain) : null,
+            'date' => $date($plain),
+            'time' => $time($plain),
+            'datetime' => (function () use ($plain, $date, $time) {
+                $parts = preg_split('/\s+/', $plain);
+                $day = count($parts) === 2 ? $date($parts[0]) : null;
+                $at = count($parts) === 2 ? $time($parts[1]) : null;
+
+                return $day !== null && $at !== null ? "{$day} {$at}" : null;
+            })(),
+            default => $text !== '' && mb_strlen($text) <= 1000 ? $text : null,
+        };
+    }
+
+    /** هل يُسأل كل حقل منها من واتساب؟ قائمة فوق 10 خيارات لا تُعرض. */
+    public static function canAsk(array $fields): bool
+    {
+        return collect($fields)->every(fn ($f) => !in_array($f['type'], ['select', 'radio'], true) || count($f['options']) <= self::MAX_FIELD_OPTIONS);
+    }
+
+    private static function fieldsToAsk(array $fields): array
+    {
+        return array_values(array_map(fn ($f) => [
+            'id' => (string) $f['id'],
+            'key' => (string) ($f['key'] ?? $f['id']),
+            'name' => (string) $f['name'],
+            'type' => (string) $f['type'],
+            'help' => (string) ($f['help_text'] ?? ''),
+            'options' => $f['options'] ?? [],
+        ], $fields));
+    }
+
+    private function fieldBody(string $title, array $field): string
+    {
+        return trim($field['help']) !== '' ? $title . "\n" . trim($field['help']) : $title;
+    }
+
+    /** لامورا رفضت حقولاً: تُقرأ الحقول من جديد، وتُسأل المرفوضة مرة واحدة ثم يُعاد الإرسال. */
+    private function askRefused(array $refused): string
+    {
+        if (!empty($this->state['refielded'])) {
+            return $this->finish(self::FAILED);
+        }
+
+        $booking = $this->booking();
+        $booking->forgetOptions($this->branchId());
+        $options = $booking->options($this->branchId());
+        // حقل لا يُسأل من واتساب (ملف، موقع، أكثر من اختيار): كما في البداية.
+        if ($options['blocked']) {
+            return $this->finish(self::FAILED);
+        }
+        $fields = array_values(array_filter(self::fieldsToAsk($options['fields']),
+            fn ($f) => in_array("custom_fields.{$f['key']}", $refused, true) || in_array("custom_fields.{$f['id']}", $refused, true)));
+        if ($fields === [] || !self::canAsk($fields)) {
+            return $this->finish(self::FAILED);
+        }
+
+        $answers = (array) ($this->state['answers'] ?? []);
+        $known = array_column((array) ($this->state['fields'] ?? []), null, 'id');
+        foreach ($fields as $field) {
+            unset($answers[$field['id']]);
+            $known[$field['id']] = $field;
+        }
+        $this->state['fields'] = array_values($known);
+        $this->state['answers'] = $answers;
+        $this->state['refielded'] = true;
+        $this->state['resend'] = true;
+
+        return $this->askField(0);
+    }
+
+    // ───────────────────── الموظف بعد رفض لامورا ─────────────────────
+
+    /** لامورا طلبت موظفاً: الفاضون في الوقت نفسه كما تعرضهم. اختار العميل موظفاً قبلها: «تعذّر». */
+    private function askFreeEmployee(): string
+    {
+        if (($this->state['employee'] ?? null) !== null) {
+            return $this->finish(self::FAILED);
+        }
+
+        $start = CarbonImmutable::parse((string) $this->state['start_at']);
+        $booking = $this->booking();
+        $slot = collect($booking->times($this->branchId(), $this->state['services'], null, $start->setTimezone($this->zone())->toDateString()))
+            ->first(fn ($t) => CarbonImmutable::parse($t['start_at'])->equalTo($start));
+        if ($slot === null) {
+            return $this->retime();
+        }
+
+        $names = array_column($booking->options($this->branchId())['employees'], 'name', 'id');
+        $rows = array_map(fn ($id) => ['t' => (string) $names[$id], 'v' => (string) $id], array_slice($slot['employee_ids'], 0, self::MAX_FIELD_OPTIONS));
+
+        return $this->ask('free_employee', 'interactive list', __('This booking needs an employee.', [], $this->locale) . "\n\n" . __('Choose the employee', [], $this->locale), $rows);
+    }
+
+    private function afterFreeEmployee(string $employeeId): string
+    {
+        $this->state['employee'] = $employeeId;
+
+        return $this->write();
+    }
+
     // ───────────────────── التأكيد والكتابة ─────────────────────
 
     private function askConfirm(?string $startAt, ?string $reasonId = null): string
@@ -413,13 +666,16 @@ class LumoraFlowAction
         $picked = $this->state['picked'] ?? [];
 
         $write = match ($this->state['mode']) {
-            'book' => ['services' => $this->state['services'], 'employee' => $this->state['employee'] ?? null, 'start_at' => $this->state['start_at']],
+            'book' => ['services' => $this->state['services'], 'employee' => $this->state['employee'] ?? null, 'start_at' => $this->state['start_at'],
+                'custom_fields' => (array) ($this->state['answers'] ?? []), 'lumora_picks' => true],
             'reschedule' => ['booking_id' => $picked['id'], 'start_at' => $this->state['start_at']],
             default => ['booking_id' => $picked['id'], 'reason_id' => $this->state['reason']],
         } + ['mode' => $this->state['mode'], 'branch' => $this->branchId(), 'form_key' => $formKey, 'locale' => $this->locale];
 
         $this->state['phase'] = 'writing';
         $this->state['noticed'] = false;
+        // الإرسال بعد إعادة الحقول مرة واحدة: وقت جديد بعده يُعرض للتأكيد.
+        unset($this->state['resend']);
         $this->state['writing_at'] = now()->getTimestamp();
         $this->save();
 
@@ -591,6 +847,8 @@ class LumoraFlowAction
             'date' => $start?->isoFormat('dddd D MMMM') ?? '',
             'time' => $start?->isoFormat('h:mm A') ?? '',
             'service' => implode('، ', (array) ($booking['services'] ?? [])),
+            // الإجمالي من لامورا بعد الخصم وسعر اليوم.
+            'total' => isset($booking['total']) && is_numeric($booking['total']) ? (string) (0 + $booking['total']) : '',
         ];
     }
 

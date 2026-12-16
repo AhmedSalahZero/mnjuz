@@ -66,12 +66,14 @@ class LumoraBooking
         );
     }
 
-    /** بلا إقامات (لها وحدة) وبلا تذاكر (تُباع دون موظف). */
+    /**
+     * بلا إقامات (لها وحدة). خدمة بلا موظف مربوط تبقى: لامورا تعرض لها
+     * مواعيد بموظفين (جُرّب 2026-12-16 على «قص شعر» في فرع جدة).
+     */
     private function services(array $rows): array
     {
         $bookable = array_filter($rows, fn ($s) => ($s['is_active'] ?? true)
             && ($s['booking_unit'] ?? null) === null
-            && ($s['employee_ids'] ?? []) !== []
             && in_array($s['duration_unit'] ?? 'minute', ['minute', 'hour'], true));
 
         return array_values(array_map(fn ($s) => [
@@ -79,7 +81,7 @@ class LumoraBooking
             'name' => $s['name'] ?? '',
             'price' => $s['price'] ?? null,
             'duration_min' => (int) ($s['duration_min'] ?? 0),
-            'employee_ids' => $s['employee_ids'],
+            'employee_ids' => $s['employee_ids'] ?? [],
         ], $bookable));
     }
 
@@ -99,6 +101,8 @@ class LumoraBooking
     {
         return [
             'id' => $field['id'],
+            // لامورا ترفض الحقل الناقص باسمه هذا، لا بالـ id.
+            'key' => (string) ($field['key'] ?? $field['id']),
             'name' => $field['name'] ?? '',
             'type' => $field['type'] ?? '',
             'help_text' => $field['help_text'] ?? null,
@@ -128,10 +132,11 @@ class LumoraBooking
         return array_map(fn ($day) => ['date' => $day['date'], 'disabled' => (bool) ($day['disabled'] ?? false)], $days);
     }
 
-    /** أوقات اليوم التي يخدمها موظف واحد يقدّم كل الخدمات. */
+    /** أوقات اليوم التي يخدمها موظف واحد يُختار للخدمات كلها (ableEmployees). */
     public function times(string $branchId, array $services, ?string $employee, string $date): array
     {
-        $able = $this->employeesFor($branchId, $services);
+        $options = $this->options($branchId);
+        $able = array_column(self::ableEmployees($options['employees'], $options['services'], $services), 'id');
         $times = $this->client->get('/availability/times', array_filter([
             'branch_id' => $branchId,
             'service_ids' => $services,
@@ -139,29 +144,41 @@ class LumoraBooking
             'date' => $date,
         ]))['data']['times'] ?? [];
 
+        // المربوط بالخدمات أولاً: «أي موظف» لا يقع على من لا خدمات له وهناك مختص.
+        $linked = array_column(array_filter(self::ableEmployees($options['employees'], $options['services'], $services), fn ($e) => ($e['service_ids'] ?? []) !== []), 'id');
+        $order = fn (array $ids) => [...array_values(array_intersect($ids, $linked)), ...array_values(array_diff($ids, $linked))];
+
         return collect($times)->map(fn ($time) => [
             'time' => $time['time'],
             'start_at' => $time['start_at'],
-            // الموظف المختار يُقبل إن كان يقدّم الخدمات: الطلب قد لا يأتي من الواجهة.
-            'employee_ids' => array_values(array_intersect($time['employee_ids'] ?? [], $employee !== null ? array_intersect([$employee], $able) : $able)),
+            // الموظف المختار يُقبل إن كان يُختار للخدمات: الطلب قد لا يأتي من الواجهة.
+            'employee_ids' => $order(array_values(array_intersect($time['employee_ids'] ?? [], $employee !== null ? array_intersect([$employee], $able) : $able))),
         ])->filter(fn ($time) => $time['employee_ids'] !== [])->values()->all();
     }
 
-    /** من يقدّم كل الخدمات المختارة. */
-    private function employeesFor(string $branchId, array $services): array
+    /**
+     * من يُعرض للاختيار: مربوط بالخدمات كلها، أو بلا خدمات مربوطة. القاعدة
+     * نفسها في شاشة المحادثة (employeesFor في lumora.js). كلامورا (2026-12-16):
+     * «Ahmed Salah» بلا خدمات يظهر في مواعيد كل خدمة وقبلت الحجز به، و«قص شعر»
+     * بلا موظف مربوط لا تعرض إلا مثله، لا موظفاً مربوطاً بخدمات أخرى.
+     *
+     * @return array<int, array> الموظفون المفعّلون، أو لا أحد إن كانت خدمة غير معروفة.
+     */
+    public static function ableEmployees(array $employees, array $catalog, array $services): array
     {
-        $options = $this->options($branchId);
-        $chosen = collect($options['services'])->whereIn('id', $services);
-
+        $chosen = collect($catalog)->whereIn('id', $services);
         if ($chosen->count() !== count(array_unique($services))) {
             return [];
         }
 
-        // employees فيها المفعّلون وحدهم، وemployee_ids للخدمة قد تضم موقوفاً.
-        return array_values(array_intersect(
-            array_column($options['employees'], 'id'),
-            ...$chosen->pluck('employee_ids')->values()->all()
-        ));
+        return array_values(array_filter($employees, fn ($e) => ($e['service_ids'] ?? []) === []
+            || $chosen->every(fn ($s) => in_array($e['id'], $s['employee_ids'] ?? [], true))));
+    }
+
+    /** الحقول تغيّرت في لامورا (رفضت حقلاً لا نعرفه): تُقرأ من جديد. */
+    public function forgetOptions(string $branchId): void
+    {
+        Cache::forget("lumora_options_{$this->connection->id}_{$this->connection->version}_{$branchId}");
     }
 
     // ───────────────────── الحجز ─────────────────────
@@ -181,9 +198,8 @@ class LumoraBooking
             return ['state' => 'fields_blocked'];
         }
 
-        $able = $this->employeesFor($branchId, $services);
         $employee = $input['employee'] ?? null;
-        $this->assertServices($able, $employee);
+        $this->assertServices($options, $services, $employee);
         $fields = $this->customFields($options['fields'], $input['custom_fields'] ?? []);
 
         $customerId = $this->file->customerId($branchId);
@@ -196,7 +212,9 @@ class LumoraBooking
             return ['state' => 'attempt_open', 'open_attempt' => $open];
         }
 
-        if ($employee === null) {
+        // من المسار: بلا موظف إن لم يختر العميل، ولامورا تختار أو ترفض
+        // (حسب «إجبار العميل على اختيار المختص»). المحادثة تختار أول موظف فاضٍ.
+        if ($employee === null && !($input['lumora_picks'] ?? false)) {
             $employee = $this->freeEmployee($branchId, $services, $input['start_at']);
             if ($employee === null) {
                 return ['state' => 'slot_taken'];
@@ -347,7 +365,12 @@ class LumoraBooking
 
     private function fail(LumoraBookingAttempt $attempt, LumoraException $e): array
     {
-        return $this->whileOpen($attempt, ['status' => LumoraBookingAttempt::FAILED, 'error_code' => $e->apiCode ?? $e->state, 'open_key' => null, 'body' => encrypt('', false)]);
+        // الخانات التي رفضتها لامورا، كـ custom_fields.<key> أو services.0.employee_id.
+        // unknown_fields يرسلها قائمة أسماء (["notes"])، لا خانات بأخطائها.
+        $refused = array_values(array_filter(array_keys((array) ($e->details['fields'] ?? [])), 'is_string'));
+
+        return $this->whileOpen($attempt, ['status' => LumoraBookingAttempt::FAILED, 'error_code' => $e->apiCode ?? $e->state, 'open_key' => null, 'body' => encrypt('', false)]
+            + ($refused !== [] ? ['result' => json_encode(['refused' => $refused], JSON_UNESCAPED_UNICODE)] : []));
     }
 
     private function unknown(LumoraBookingAttempt $attempt, ?string $code): array
@@ -367,7 +390,7 @@ class LumoraBooking
     {
         return match ($attempt->status) {
             LumoraBookingAttempt::BOOKED => ['state' => 'booked', 'booking' => $attempt->result],
-            LumoraBookingAttempt::FAILED => ['state' => $attempt->error_code === 'slot_unavailable' ? 'slot_taken' : 'refused', 'code' => $attempt->error_code],
+            LumoraBookingAttempt::FAILED => ['state' => $attempt->error_code === 'slot_unavailable' ? 'slot_taken' : 'refused', 'code' => $attempt->error_code, 'refused' => (array) ($attempt->result['refused'] ?? [])],
             LumoraBookingAttempt::CLOSED => ['state' => 'closed'],
             default => ['state' => $attempt->isSending() ? 'sending' : 'unknown', 'open_attempt' => $this->describe($attempt)],
         };
@@ -415,8 +438,9 @@ class LumoraBooking
         return $this->connection->branch($branchId)['timezone'] ?? 'Asia/Riyadh';
     }
 
-    private function assertServices(array $able, ?string $employee): void
+    private function assertServices(array $options, array $services, ?string $employee): void
     {
+        $able = array_column(self::ableEmployees($options['employees'], $options['services'], $services), 'id');
         if ($able === []) {
             throw ValidationException::withMessages(['services' => __('No employee offers all the chosen services.')]);
         }

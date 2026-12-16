@@ -1602,7 +1602,8 @@ class FlowExecutionService
      * حين تتكرّر الكلمة في أكثر من flow نشط. ومن قنوات الـ flow وحدها: كلمة
      * مسار تيليجرام لا تبدأه على واتساب (انظر Flow::scopeForChannel).
      */
-    private function findFlowByKeyword(string $msg, int $organizationId, ?string $channel): ?object
+    /** @param  bool  $whole  الرسالة كلها هي الكلمة، لا جملة تحويها. */
+    private function findFlowByKeyword(string $msg, int $organizationId, ?string $channel, bool $whole = false): ?object
     {
         $flows = \DB::table('flows')
             ->where('trigger', 'keywords')
@@ -1617,7 +1618,7 @@ class FlowExecutionService
             ->get(['id', 'keywords']);
 
         foreach ($flows as $flow) {
-            if (KeywordMatcher::matches($msg, $flow->keywords)) {
+            if ($whole ? KeywordMatcher::matchesWhole($msg, $flow->keywords) : KeywordMatcher::matches($msg, $flow->keywords)) {
                 return $flow;
             }
         }
@@ -1660,7 +1661,7 @@ class FlowExecutionService
         $message = str_replace('{phone_number}', '{phone}', (string) $message);
 
         // نتيجة خطوة لامورا قبلها. بلا خطوة لامورا: فارغة، لا الرمز نفسه.
-        foreach (['reference', 'date', 'time', 'service'] as $key) {
+        foreach (['reference', 'date', 'time', 'service', 'total'] as $key) {
             $message = str_replace('{lumora_' . $key . '}', (string) ($this->lumoraValues[$key] ?? ''), $message);
         }
 
@@ -1703,6 +1704,13 @@ class FlowExecutionService
             $session = FlowUserData::where('contact_id', $contactId)->first();
             if (!$session || (string) $session->current_step !== (string) $node['id'] || empty($session->state['phase'])) {
                 return $Action::WAITING;
+            }
+
+            // سؤال حقل يُكتب: الرسالة إن كانت كلمة مسار وحدها تسبقه، وإلا حُفظت
+            // إجابةً. جملة فيها الكلمة («هذا أول موعد لي») إجابة.
+            if (($session->state['phase'] ?? null) === 'field' && $this->replyId($chat) === null
+                && $this->findFlowByKeyword($message, (int) $contact->organization_id, $contact->channel ?? null, true)) {
+                return false;
             }
 
             $action = $this->lumoraAction($node, $contact, $session);
@@ -1777,7 +1785,7 @@ class FlowExecutionService
     /** لخطوة لامورا التي ينتظر عليها العميل مخرجٌ موصول لهذه النتيجة؟ */
     public function hasLumoraExit(FlowUserData $session, string $outcome): bool
     {
-        if ($outcome === \App\Services\Lumora\LumoraFlowAction::RETIME) {
+        if (in_array($outcome, \App\Services\Lumora\LumoraFlowAction::RESUMES, true)) {
             return true;
         }
 
@@ -1790,9 +1798,11 @@ class FlowExecutionService
     /**
      * نتيجة الكتابة في لامورا وصلت والعميل ما زال ينتظرها على الخطوة.
      *
-     * @param  string  $outcome  done | failed | retime
+     * @param  string  $outcome  done | failed | retime | pick_employee | refield
+     * @return bool|string failed = عاد العميل إلى سؤال فانتهى بـ«تعذّر» ولا مخرج له:
+     *                     الجلسة حُذفت، والمتصل يخبر العميل والموظف.
      */
-    public function continueAfterLumora(int $contactId, FlowUserData $session, string $outcome, array $values): bool
+    public function continueAfterLumora(int $contactId, FlowUserData $session, string $outcome, array $values): bool|string
     {
         $flow = Flow::find($session->flow_id);
         $contact = Contact::find($contactId);
@@ -1804,10 +1814,15 @@ class FlowExecutionService
         }
 
         $Action = \App\Services\Lumora\LumoraFlowAction::class;
-        if ($outcome === $Action::RETIME) {
-            $outcome = $this->lumoraAction($node, $contact, $session)->retime();
+        if (in_array($outcome, $Action::RESUMES, true)) {
+            $outcome = $this->lumoraAction($node, $contact, $session)->resume($outcome, $values);
             if ($outcome === $Action::WAITING) {
                 return true;
+            }
+            if (!$this->hasLumoraExit($session, $outcome)) {
+                FlowUserData::where('contact_id', $contactId)->delete();
+
+                return $Action::FAILED;
             }
         } else {
             FlowUserData::whereKey($session->id)->update(['state' => json_encode(['result' => $values, 'step' => (int) ($session->state['step'] ?? 0)], JSON_UNESCAPED_UNICODE)]);
