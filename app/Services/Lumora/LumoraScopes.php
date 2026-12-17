@@ -26,7 +26,40 @@ final class LumoraScopes
     /** إضافة عميل جديد. */
     public const CREATE_CLIENT = ['clients:create'];
 
+    /**
+     * بلا واحدة منها يُرفض الربط ويُذكر الناقص بالاسم.
+     * الاختيارية والملف الصحي لا تمنع الربط.
+     */
+    public const REQUIRED = [...self::BASIC, ...self::BOOKING, ...self::RESCHEDULE, ...self::CANCEL, ...self::CREATE_CLIENT];
+
     public const HEALTH = 'client_health:read';
+
+    /**
+     * القسم والمربع كما تعرضهما لامورا للتاجر، مثل «العملاء: إنشاء».
+     * مطابق لـ guideScopes في resources/js/Composables/lumoraGuide.js.
+     */
+    private const LABELS = [
+        'branches:read' => ['Branches', 'View'],
+        'clients:read' => ['Clients', 'View'],
+        'clients:create' => ['Clients', 'Create'],
+        'bookings:read' => ['Bookings', 'View'],
+        'bookings:create' => ['Bookings', 'Create'],
+        'bookings:update' => ['Bookings', 'Edit'],
+        'bookings:cancel' => ['Bookings', 'Cancel'],
+        'services:read' => ['Services', 'View'],
+        'employees:read' => ['Employees', 'View'],
+        'availability:read' => ['Available times', 'View'],
+        'custom_fields:read' => ['Custom fields', 'View'],
+        'cancellation_reasons:read' => ['Cancellation reasons', 'View'],
+    ];
+
+    /** اسم الصلاحية بلغة الواجهة، وإلا رمزها. */
+    public static function label(string $scope): string
+    {
+        $place = self::LABELS[$scope] ?? null;
+
+        return $place ? __($place[0]) . ': ' . __($place[1]) : $scope;
+    }
 
     /** ما يُحفظ من صلاحيات التطبيق. */
     public static function usable(array $granted): array

@@ -35,11 +35,13 @@ class LumoraConnector
         }
 
         [$app, $branches] = $this->read($clientId, $secret);
-        $missing = array_diff(LumoraScopes::BASIC, $app['scopes'] ?? []);
+        $missing = array_diff(LumoraScopes::REQUIRED, $app['scopes'] ?? []);
 
         if ($missing !== []) {
             throw ValidationException::withMessages([
-                'client_id' => __('The Lumora app is missing these permissions: :scopes', ['scopes' => implode(', ', $missing)]),
+                'client_id' => __('The Lumora app is missing these permissions: :scopes. Add them in Lumora, then press Connect again.', [
+                    'scopes' => implode(str_starts_with(app()->getLocale(), 'ar') ? '، ' : ', ', array_map(LumoraScopes::label(...), $missing)),
+                ]),
             ]);
         }
         if ($branches === []) {
