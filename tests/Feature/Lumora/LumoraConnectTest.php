@@ -5,6 +5,7 @@ namespace Tests\Feature\Lumora;
 use App\Models\Addon;
 use App\Models\LumoraConnection;
 use App\Models\Subscription;
+use App\Services\Lumora\LumoraScopes;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -66,18 +67,68 @@ class LumoraConnectTest extends LumoraTestCase
         $this->grantedScopes = ['branches:read', 'clients:read'];
         $response = $this->save();
         $response->assertSessionHasErrors('client_id');
-        $this->assertStringContainsString('bookings:read', session('errors')->first('client_id'));
+        $this->assertStringContainsString('Bookings: View', session('errors')->first('client_id'));
         $this->assertNull($this->connection());
     }
 
-    public function test_missing_booking_or_optional_permissions_still_connect(): void
+    /** الرسالة بأسماء شاشة لامورا عند التاجر، وتقول له ماذا يفعل بعدها. */
+    public function test_the_refusal_names_the_boxes_as_lumora_shows_them_in_arabic(): void
     {
-        $this->grantedScopes = ['branches:read', 'clients:read', 'bookings:read'];
+        $this->owner->forceFill(['language' => 'ar'])->save();
+        $this->grantedScopes = array_values(array_diff($this->grantedScopes, ['clients:create', 'bookings:update']));
+
+        $this->save()->assertSessionHasErrors('client_id');
+
+        $this->assertSame(
+            'تطبيق لامورا تنقصه هذه الصلاحيات: الحجوزات: تعديل، العملاء: إنشاء. أضفها من لامورا ثم اضغط «ربط» مرة أخرى.',
+            session('errors')->first('client_id')
+        );
+        $this->assertNull($this->connection());
+    }
+
+    /** كل صلاحية مطلوبة وحدها تمنع الربط، وتُذكر باسمها. */
+    public function test_each_required_permission_alone_is_refused_by_name(): void
+    {
+        // 13 محاولة ربط متتالية تتخطى حد 10 في الدقيقة.
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+
+        foreach (LumoraScopes::REQUIRED as $scope) {
+            $this->grantedScopes = array_values(array_diff(self::FULL_APP_SCOPES, [$scope]));
+
+            $this->save()->assertSessionHasErrors('client_id');
+
+            $this->assertStringContainsString(LumoraScopes::label($scope), session('errors')->first('client_id'), $scope);
+            $this->assertNull($this->connection(), $scope);
+        }
+    }
+
+    public function test_the_settings_page_lists_every_required_permission_as_required(): void
+    {
+        $this->as($this->owner)->get('/settings/plugins/lumora')->assertInertia(fn (Assert $page) => $page
+            ->where('scopes.needed', LumoraScopes::REQUIRED)
+            ->where('scopes.optional', [...LumoraScopes::OPTIONAL, LumoraScopes::HEALTH]));
+    }
+
+    public function test_missing_optional_permissions_still_connect(): void
+    {
+        $this->grantedScopes = array_values(array_diff($this->grantedScopes, ['client_tags:read', 'client_groups:read', 'client_segments:read', 'client_health:read']));
         $this->save()->assertSessionHasNoErrors();
 
         $this->as($this->owner)->get('/settings/plugins/lumora')->assertInertia(fn (Assert $page) => $page
-            ->where('connection.can_book', false)
-            ->where('connection.missing_booking_scopes', ['services:read', 'employees:read', 'availability:read', 'custom_fields:read', 'bookings:create']));
+            ->where('connection.can_book', true)
+            ->where('connection.missing_write_scopes', [])
+            ->where('connection.missing_optional_scopes', ['client_tags:read', 'client_groups:read', 'client_segments:read', 'client_health:read']));
+    }
+
+    /** صلاحية أُضيفت في لامورا بعد الربط: الحفظ بالمفاتيح نفسها يقرؤها. */
+    public function test_saving_again_with_the_same_keys_reads_a_permission_added_in_lumora(): void
+    {
+        $this->save()->assertSessionHasNoErrors();
+        $this->connection()->update(['scopes' => array_values(array_diff($this->connection()->scopes, ['clients:create']))]);
+
+        $this->save(['client_secret' => ''])->assertSessionHasNoErrors();
+
+        $this->assertContains('clients:create', $this->connection()->scopes);
     }
 
     public function test_the_secret_never_reaches_the_page_the_session_or_the_log(): void

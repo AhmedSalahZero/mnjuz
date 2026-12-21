@@ -40,11 +40,14 @@ abstract class LumoraTestCase extends FlowBuilderTestCase
         'payments:confirm', 'clients:delete',
     ];
 
+    /** تطبيق لامورا كامل الصلاحيات، كما يلزم للربط. */
+    protected const FULL_APP_SCOPES = [...self::ALL_SCOPES, 'client_segments:read', 'bookings:update', 'bookings:cancel', 'cancellation_reasons:read', 'clients:create'];
+
     /** @var array<int, HttpRequest> */
     protected array $lumora = [];
     /** @var callable|null */
     protected $override = null;
-    protected array $grantedScopes = self::ALL_SCOPES;
+    protected array $grantedScopes = self::FULL_APP_SCOPES;
     protected array $branchIds = [self::BRANCH];
     protected array $clients = [];
     protected array $bookings = [];

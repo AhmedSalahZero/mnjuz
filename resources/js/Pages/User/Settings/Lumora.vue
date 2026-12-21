@@ -82,10 +82,8 @@ const status = computed(() => ({
                         <h4 class="text-[15px]">{{ $t('Lumora app') }}</h4>
                         <p class="text-slate-500">{{ $t('In the Lumora panel, open API keys, create an app, choose its branches and these permissions, then copy the Client ID and the Client Secret here.') }}</p>
                         <ul class="text-xs text-slate-600 space-y-1 list-disc ps-5">
-                            <li>{{ $t('Required') }}: <span dir="ltr">{{ scopes.basic.join(', ') }}</span></li>
-                            <li>{{ $t('For booking') }}: <span dir="ltr">{{ scopes.booking.join(', ') }}</span></li>
+                            <li>{{ $t('Required') }}: <span dir="ltr">{{ scopes.needed.join(', ') }}</span></li>
                             <li>{{ $t('Optional') }}: <span dir="ltr">{{ scopes.optional.join(', ') }}</span></li>
-                            <li>{{ $t('To change, cancel and add customers') }}: <span dir="ltr">{{ scopes.write.join(', ') }}</span></li>
                         </ul>
                         <p class="text-xs text-slate-500">{{ $t('The health file is shown to the owner and managers only, and every opening is recorded.') }}</p>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

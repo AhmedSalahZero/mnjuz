@@ -38,6 +38,7 @@ class LumoraSettingsController extends Controller
             'connection' => $connection ? $this->view($connection) : null,
             'maxBranches' => LumoraConnector::MAX_BRANCHES,
             'scopes' => [
+                'needed' => LumoraScopes::REQUIRED,
                 'basic' => LumoraScopes::BASIC,
                 'booking' => LumoraScopes::BOOKING,
                 'optional' => [...LumoraScopes::OPTIONAL, LumoraScopes::HEALTH],
