@@ -1,0 +1,1 @@
+import{Q as s}from"./index-08d79879.js";import{I as r,f as t,g as n,af as p,ag as u,u as f,o as l,G as c}from"./app-09e98e1e.js";const _=r({__name:"MenubarGroup",props:{asChild:{type:Boolean},as:{}},setup(a){const e=a;return(o,i)=>(l(),t(f(s),p(u(e)),{default:n(()=>[c(o.$slots,"default")]),_:3},16))}});export{_ as default};
