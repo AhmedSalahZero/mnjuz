@@ -6,6 +6,7 @@ use App\Models\ChannelAccount;
 use App\Services\Messaging\Channel;
 use App\Services\Messaging\ChannelCapabilities;
 use App\Services\Messaging\InboundMedia;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Instagram Direct — رسائل حساب أعمال على إنستغرام.
@@ -123,6 +124,12 @@ class InstagramDriver extends MetaDriver
                     'verify_token' => bin2hex(random_bytes(16)),
                 ],
             ];
+        }
+
+        // صفر صفحات: لم يختر صفحة عند ميتا. أكثر من صفر: الصفحة موجودة
+        // وحساب إنستغرام غير مربوط بها أو صلاحيته ناقصة.
+        if ($accounts === []) {
+            Log::warning('Instagram connect found no linked account', ['pages' => count($pages)]);
         }
 
         return \App\Services\Messaging\Contracts\OAuthResult::choices($accounts);

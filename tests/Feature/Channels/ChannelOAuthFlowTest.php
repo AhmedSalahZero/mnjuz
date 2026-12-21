@@ -575,6 +575,99 @@ class ChannelOAuthFlowTest extends TestCase
         $this->assertSame('access_denied', $refusal->context['error']);
     }
 
+    /**
+     * تفويض ناجح بلا حساب إنستغرام: عدد الصفحات يفرّق بين «لم يختر صفحة»
+     * و«الصفحة موجودة وحساب إنستغرام غير مربوط أو صلاحيته ناقصة».
+     */
+    public function test_an_instagram_connect_without_an_account_is_logged_with_the_page_count(): void
+    {
+        $this->fakeMeta([$this->page('page-1', 'متجر', 'page-1-token')]);
+        $logged = $this->captureLogs();
+
+        $this->runCallback(Channel::INSTAGRAM);
+
+        $this->assertSame('error', session('status')['type']);
+        $refusal = $this->refusal($logged);
+        $this->assertSame('no_account', $refusal->context['error']);
+        $this->assertSame(Channel::INSTAGRAM, $refusal->context['channel']);
+
+        $pages = collect($logged)->first(fn (MessageLogged $log) => $log->message === 'Instagram connect found no linked account');
+        $this->assertNotNull($pages);
+        $this->assertSame(1, $pages->context['pages']);
+        $this->assertStringNotContainsString('token', json_encode(collect($logged)->pluck('context')));
+    }
+
+    /** وربط ناجح لا يُسجَّل رفضاً. */
+    public function test_a_successful_instagram_connect_logs_no_refusal(): void
+    {
+        $this->fakeMeta([$this->page('page-1', 'متجر', 'page-1-token') + [
+            'instagram_business_account' => ['id' => 'ig-1', 'username' => 'store'],
+        ]]);
+        $logged = $this->captureLogs();
+
+        $this->runCallback(Channel::INSTAGRAM);
+
+        $this->assertSame('ig-1', ChannelAccount::where('channel', Channel::INSTAGRAM)->value('external_id'));
+        $this->assertSame([], collect($logged)->where('level', 'warning')->pluck('message')->all());
+    }
+
+    /** وكل توقّف آخر في العودة يُسجَّل بسببه، بلا الـ code ولا الـ state. */
+    public function test_every_silent_stop_in_the_callback_is_logged_with_its_reason(): void
+    {
+        Http::fake();
+        $user = (int) $this->owner->id;
+        $org = (int) $this->organization->id;
+
+        $cases = [
+            'invalid_state' => ['code' => 'the-code', 'state' => 'forged'],
+            'channel_mismatch' => ['code' => 'the-code', 'state' => OAuthState::issue(Channel::TIKTOK, $org, $user)],
+            'session_changed' => ['code' => 'the-code', 'state' => OAuthState::issue(Channel::MESSENGER, $org + 1, $user)],
+            'missing_code' => ['state' => OAuthState::issue(Channel::MESSENGER, $org, $user)],
+        ];
+
+        foreach ($cases as $reason => $query) {
+            $logged = $this->captureLogs();
+
+            $this->controller->callback(
+                Request::create('/channels/oauth/messenger/callback', 'GET', $query),
+                Channel::MESSENGER
+            );
+
+            $context = $this->refusal($logged)->context;
+            $this->assertSame($reason, $context['error']);
+            $this->assertStringNotContainsString('the-code', json_encode($context));
+            $this->assertStringNotContainsString($query['state'], json_encode($context));
+        }
+    }
+
+    /** وحساب مربوط بمنشأة أخرى يُسجَّل كذلك. */
+    public function test_an_account_connected_elsewhere_is_logged(): void
+    {
+        $other = Organization::factory()->create(['created_by' => $this->owner->id]);
+        ChannelAccount::create([
+            'organization_id' => $other->id,
+            'channel' => Channel::MESSENGER,
+            'external_id' => 'page-1',
+            'credentials' => ['access_token' => 'theirs'],
+            'status' => ChannelAccount::STATUS_ACTIVE,
+            'created_by' => 0,
+        ]);
+        $this->fakeMeta([$this->page('page-1', 'متجر', 'mine')]);
+        $logged = $this->captureLogs();
+
+        $this->runCallback(Channel::MESSENGER);
+
+        $this->assertSame('connected_elsewhere', $this->refusal($logged)->context['error']);
+    }
+
+    private function refusal(\ArrayObject $logged): MessageLogged
+    {
+        $refusal = collect($logged)->first(fn (MessageLogged $log) => $log->message === 'Channel OAuth refused');
+        $this->assertNotNull($refusal, 'the refusal was not logged');
+
+        return $refusal;
+    }
+
     /** @return \ArrayObject<int, MessageLogged> تمتلئ بما يُسجَّل بعد الاستدعاء. */
     private function captureLogs(): \ArrayObject
     {

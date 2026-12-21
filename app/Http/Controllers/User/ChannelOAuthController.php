@@ -97,10 +97,14 @@ class ChannelOAuthController extends Controller
         // الحالة غير صالحة: منتهية، أو مُستعملة، أو مُركَّبة. لا نُفرّق —
         // التفريق يُعطي المهاجم إشارة.
         if ($state === null) {
+            $this->logRefusal($normalized ?? $channel, 'invalid_state');
+
             return $this->back('error', __('This authorization link is no longer valid. Start again.'), $normalized);
         }
 
         if ($normalized === null || $state['channel'] !== $normalized) {
+            $this->logRefusal($normalized ?? $channel, 'channel_mismatch');
+
             return $this->back('error', __('Unknown channel.'));
         }
 
@@ -108,12 +112,16 @@ class ChannelOAuthController extends Controller
         // تعني ربط حساب بمنشأة لم تطلبه.
         if ((int) auth()->id() !== $state['user_id']
             || (int) session()->get('current_organization') !== $state['organization_id']) {
+            $this->logRefusal($normalized, 'session_changed');
+
             return $this->back('error', __('Your session changed during the authorization. Start again.'), $normalized);
         }
 
         $code = (string) $request->input('code', '');
 
         if ($code === '') {
+            $this->logRefusal($normalized, 'missing_code');
+
             return $this->back('error', __('The authorization did not return a code. Start again.'), $normalized);
         }
 
@@ -135,6 +143,8 @@ class ChannelOAuthController extends Controller
         }
 
         if ($result->isEmpty()) {
+            $this->logRefusal($normalized, 'no_account');
+
             return $this->back('error', $this->nothingToConnectMessage($normalized), $normalized);
         }
 
@@ -207,6 +217,8 @@ class ChannelOAuthController extends Controller
             ->exists();
 
         if ($takenElsewhere) {
+            $this->logRefusal($channel, 'connected_elsewhere');
+
             return $this->back('error', __('This :channel account is already connected to another organization.', [
                 'channel' => Channel::label($channel),
             ]), $channel);
@@ -298,7 +310,7 @@ class ChannelOAuthController extends Controller
     }
 
     /** رفض المنصّة للربط. نصّها لا يحمل أسراراً، والـ code والـ state لا يُسجَّلان. */
-    private function logRefusal(string $channel, string $error, string $description): void
+    private function logRefusal(string $channel, string $error, string $description = ''): void
     {
         Log::warning('Channel OAuth refused', [
             'channel' => $channel,

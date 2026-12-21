@@ -47,6 +47,7 @@ import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { toast } from 'vue3-toastify'
 import 'vue3-toastify/dist/index.css'
 import { shouldCountAsUnread, shouldPlaySound } from '@/Composables/unreadBadge'
+import { takeFlashMessage } from '@/Composables/flashMessage'
 import { getOrJoinChatChannel } from '../../../echo'
 import { startAgentHeartbeat, stopAgentHeartbeat } from '@/Composables/agentHeartbeat'
 import MobileSidebar from "./MobileSidebar.vue"
@@ -90,11 +91,14 @@ const audioPlayer = ref(null)
 watch(
 	() => usePage().props.flash,
 	() => {
-		if (usePage().props.flash?.status != null) {
-			toast(usePage().props.flash.status.message, { autoClose: 3000 })
+		const message = takeFlashMessage(usePage().props.flash?.status)
+		if (message) {
+			toast(message, { autoClose: 3000 })
 		}
 	},
-	{ deep: true }
+	// immediate: الرجوع من موقع خارجي (ربط فيسبوك) يحمّل الصفحة كاملة،
+	// فتكون الرسالة موجودة من البداية ولا تتغيّر.
+	{ deep: true, immediate: true }
 )
 
 const toggleTopBar = () => {
