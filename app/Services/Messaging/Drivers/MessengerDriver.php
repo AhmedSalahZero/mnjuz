@@ -58,8 +58,9 @@ class MessengerDriver extends MetaDriver
     {
         return [
             'pages_show_list',
-            'pages_messaging',
+            'pages_read_engagement',
             'pages_manage_metadata',
+            'pages_messaging',
             'business_management',
         ];
     }

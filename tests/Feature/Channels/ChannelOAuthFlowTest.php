@@ -77,6 +77,19 @@ class ChannelOAuthFlowTest extends TestCase
         $this->assertStringContainsString('/channels/oauth/messenger/callback', $query['redirect_uri']);
     }
 
+    /** القائمة كاملة وبترتيبها كما يرسلها فريق التطبيق في طلب المراجعة. */
+    public function test_the_messenger_redirect_asks_for_the_full_permission_list(): void
+    {
+        $response = $this->controller->redirect($this->request(), Channel::MESSENGER);
+
+        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY), $query);
+
+        $this->assertSame(
+            'pages_show_list,pages_read_engagement,pages_manage_metadata,pages_messaging,business_management',
+            $query['scope']
+        );
+    }
+
     /** وإنستغرام تطلب صلاحياتها لا صلاحيات ماسنجر. */
     public function test_the_instagram_redirect_asks_for_instagram_scopes(): void
     {
