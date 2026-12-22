@@ -1,1 +1,0 @@
-import{w as s}from"./index-08d79879.js";import{I as r,f as t,g as n,af as p,ag as f,u as l,o as c,G as i}from"./app-09e98e1e.js";const _=r({__name:"PopoverTrigger",props:{asChild:{type:Boolean},as:{}},setup(a){const e=a;return(o,u)=>(c(),t(l(s),p(f(e)),{default:n(()=>[i(o.$slots,"default")]),_:3},16))}});export{_ as default};
