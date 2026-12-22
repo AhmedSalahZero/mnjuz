@@ -56,6 +56,12 @@ class InboundMessageRecorder
             return null;
         }
 
+        // قبل تسجيل الرسالة: لو سقط العامل أثناء انتظار ميتا، تعالجها إعادة
+        // المحاولة من جديد ولا تعدّها مكرّرة. والمحادثة مرتّبة بوقت الوصول، لا
+        // بوقت انتهاء الانتظار.
+        $arrivedAt = now();
+        $this->contacts->fillProfileFromPlatform($account, $contact);
+
         $chat = $this->createChat($account, $contact, $message);
 
         if (!$chat) {
@@ -73,7 +79,7 @@ class InboundMessageRecorder
             $isNewContact = true;
         }
 
-        $this->createChatLog($contact->id, $chat->id);
+        $this->createChatLog($contact->id, $chat->id, $arrivedAt);
 
         ProcessTicketAssignmentJob::dispatchSync($contact->id, $organizationId, true, (int) $chat->id);
 
@@ -165,7 +171,7 @@ class InboundMessageRecorder
             throw $e;
         }
 
-        $this->createChatLog($contact->id, $chat->id);
+        $this->createChatLog($contact->id, $chat->id, now());
 
         event(new NewChatEvent(
             $this->eventPayload($chat, false, $contact->uuid),
@@ -217,13 +223,13 @@ class InboundMessageRecorder
         }
     }
 
-    private function createChatLog(int $contactId, int $chatId): void
+    private function createChatLog(int $contactId, int $chatId, \DateTimeInterface $createdAt): void
     {
         ChatLog::insertGetId([
             'contact_id' => $contactId,
             'entity_type' => 'chat',
             'entity_id' => $chatId,
-            'created_at' => now(),
+            'created_at' => $createdAt,
         ]);
     }
 

@@ -93,6 +93,7 @@ import debounce from 'lodash/debounce'
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
 import { getOrJoinChatChannel } from '../../../echo'
 import { applyAiAssistanceUpdate } from '@/Composables/contactUpdates'
+import { fillMissingName } from '@/Composables/contactName'
 import { mergeChatIntoThread } from '@/Composables/mergeChatIntoThread'
 import { holdArrival, shouldHoldArrival } from '@/Composables/filteredChatArrivals'
 import { applyAssigneeChange, teamMemberMap } from '@/Composables/conversationAssignee'
@@ -762,6 +763,9 @@ const updateSidePanel = async (chat, statusChanged) => {
 	let currentContact = rows.value.data.find(row => row.id === chat[0].value.contact_id)
 	let currentChat = chat[0].value
 	const isInboundChat = currentChat.type === 'inbound'
+
+	fillMissingName(currentContact, currentChat)
+	fillMissingName(contact.value, currentChat)
 
 	//	const isCurrentContact = contact.value && contact.value.id === chat[0].value.contact_id
 	if (isChatFormOpen) {

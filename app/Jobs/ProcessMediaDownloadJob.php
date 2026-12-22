@@ -269,7 +269,7 @@ class ProcessMediaDownloadJob implements ShouldQueue
             'http_errors' => false,
         ];
 
-        $response = $client->request('GET', "https://graph.facebook.com/v18.0/{$mediaId}", $requestOptions);
+        $response = $client->request('GET', "https://graph.facebook.com/" . config('graph.api_version') . "/{$mediaId}", $requestOptions);
         $body     = $response->getBody()->getContents();
         $media    = json_decode($body, true);
 

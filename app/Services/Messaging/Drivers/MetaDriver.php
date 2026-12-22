@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\Log;
  * تُضيف story_mention و reel.
  *
  * فرق مهمّ عن واتساب: الحمولة **لا تحوي اسم العميل**. لذلك fetchProfile
- * تنادي Graph مرّة واحدة عند إنشاء جهة الاتصال.
+ * تطلبه من Graph ما دامت جهة الاتصال بلا اسم.
  */
 abstract class MetaDriver implements ChannelDriver, \App\Services\Messaging\Contracts\SupportsOAuth
 {
@@ -145,7 +145,7 @@ abstract class MetaDriver implements ChannelDriver, \App\Services\Messaging\Cont
     /** إصدار Graph المستعمل. */
     protected function apiVersion(): string
     {
-        return config('graph.api_version', 'v21.0');
+        return config('graph.api_version');
     }
 
     protected function graphHost(): string
@@ -479,22 +479,52 @@ abstract class MetaDriver implements ChannelDriver, \App\Services\Messaging\Cont
 
     public function fetchProfile(ChannelAccount $account, string $externalId): ?array
     {
+        $token = $this->accessToken($account);
+
+        // التوكن في الترويسة لا في الرابط: رسالة فشل الاتصال تحمل الرابط كاملاً.
         try {
-            $response = Http::timeout(15)->get("{$this->graphHost()}/{$this->apiVersion()}/{$externalId}", [
-                'fields' => $this->profileFields(),
-                'access_token' => $this->accessToken($account),
-            ]);
+            $response = Http::timeout(5)
+                ->withToken($token)
+                ->get("{$this->graphHost()}/{$this->apiVersion()}/{$externalId}", [
+                    'fields' => $this->profileFields(),
+                ]);
         } catch (\Throwable $e) {
-            Log::warning('Meta profile fetch failed', ['error' => $e->getMessage()]);
+            Log::warning('Meta profile fetch failed', [
+                'channel' => $this->channel(),
+                'account_id' => $account->id,
+                'status' => null,
+                'code' => null,
+                'error' => str_replace($token, '***', $e->getMessage()),
+            ]);
 
             return null;
         }
 
         if (!$response->successful()) {
+            Log::warning('Meta profile fetch failed', [
+                'channel' => $this->channel(),
+                'account_id' => $account->id,
+                'status' => $response->status(),
+                'code' => $response->json('error.code'),
+                'error' => str_replace($token, '***', (string) $response->json('error.message')),
+            ]);
+
             return null;
         }
 
-        return $this->mapProfile($response->json() ?? []);
+        $data = $response->json() ?? [];
+        $profile = $this->mapProfile($data);
+
+        // ماسنجر بلا موافقة Business Asset User Profile Access يردّ 200 بلا اسم.
+        if (empty($profile['name'])) {
+            Log::warning('Meta profile has no name', [
+                'channel' => $this->channel(),
+                'account_id' => $account->id,
+                'fields' => array_keys($data),
+            ]);
+        }
+
+        return $profile;
     }
 
     abstract protected function profileFields(): string;

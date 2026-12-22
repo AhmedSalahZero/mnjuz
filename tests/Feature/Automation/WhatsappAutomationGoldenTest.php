@@ -18,7 +18,7 @@ use Tests\Support\FakeHttpsStream;
  *
  * الردّ الآلي صار يمرّ بناقلٍ يعرف القنوات (المحادثة المباشرة). هذه اللقطات
  * سُجّلت على الكود قبل ذلك التغيير، وتضمن أن مسار واتساب لم يتغيّر فيه بايت:
- * عنوان Graph (والـ AI ما زال على v18.0)، والترويسة، والجسم، وصفوف المحادثة
+ * عنوان Graph، والترويسة، والجسم، وصفوف المحادثة
  * المحفوظة، وسجلّ الـ flow.
  *
  * لإعادة التسجيل عمداً: GOLDEN_RECORD=1 php artisan test --filter=WhatsappAutomationGoldenTest
@@ -163,7 +163,7 @@ class WhatsappAutomationGoldenTest extends FlowBuilderTestCase
         $this->assertMatchesGolden('flow_location_request');
     }
 
-    /** المساعد الذكي يرسل على v18.0 بخلاف البقية — يجب أن يبقى كذلك. */
+    /** ردّ المساعد الذكي على واتساب. */
     public function test_ai_text_reply(): void
     {
         $service = app(AIResponseService::class);

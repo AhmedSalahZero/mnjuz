@@ -46,7 +46,9 @@ https://YOUR-DOMAIN/channels/oauth/instagram/callback
 
 قبل خروج التطبيق من وضع التطوير تحتاج مراجعة ميتا لـ:
 
-`pages_show_list` · `pages_messaging` · `pages_manage_metadata` · `business_management` · `instagram_basic` · `instagram_manage_messages`
+`pages_show_list` · `pages_messaging` · `pages_read_engagement` · `pages_manage_metadata` · `business_management` · `instagram_basic` · `instagram_manage_messages`
+
+ولأسماء عملاء Messenger وصورهم اطلب أيضاً ميزة **Business Asset User Profile Access** (Advanced Access). من دونها ترجع ميتا الملف بلا اسم، وتبقى المحادثة بلا اسم.
 
 > في وضع التطوير يعمل كل شيء **لحسابات المطوّرين والمُختبِرين فقط**. جرّب بها أولاً.
 

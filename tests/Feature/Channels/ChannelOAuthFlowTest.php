@@ -88,6 +88,24 @@ class ChannelOAuthFlowTest extends TestCase
         $this->assertStringContainsString('instagram_basic', $query['scope']);
     }
 
+    /**
+     * اسم المرسل وصورته (GET /{IGSID}) يحتاجان pages_read_engagement،
+     * والقائمة بالترتيب الذي يرسله فريق التطبيق في طلب المراجعة.
+     */
+    public function test_the_instagram_redirect_asks_for_the_profile_permission_on_v26(): void
+    {
+        $response = $this->controller->redirect($this->request(), Channel::INSTAGRAM);
+
+        $url = $response->getTargetUrl();
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+
+        $this->assertStringStartsWith('https://www.facebook.com/v26.0/dialog/oauth?', $url);
+        $this->assertSame(
+            'pages_show_list,pages_read_engagement,pages_manage_metadata,business_management,instagram_basic,instagram_manage_messages',
+            $query['scope']
+        );
+    }
+
     /** وتيك توك تحمل client_key وكل الصلاحيات المطلوبة. */
     public function test_the_tiktok_redirect_carries_every_required_scope(): void
     {
