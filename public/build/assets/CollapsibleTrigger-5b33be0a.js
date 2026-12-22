@@ -1,0 +1,1 @@
+import{b as s}from"./index-b50e36ee.js";import{I as r,f as t,g as n,af as p,ag as l,u as i,o as f,G as c}from"./app-7e109475.js";const _=r({__name:"CollapsibleTrigger",props:{asChild:{type:Boolean},as:{}},setup(a){const e=a;return(o,u)=>(f(),t(i(s),p(l(e)),{default:n(()=>[c(o.$slots,"default")]),_:3},16))}});export{_ as default};

@@ -322,6 +322,13 @@
                                                 </span>
                                                 <h3>{{ getDetail(item?.metadata, 'team_limit') == '-1' ? $t('Unlimited') : getDetail(item?.metadata, 'team_limit') }} {{ $t('Users') }}</h3>
                                             </div>
+                                            <div v-for="row in (item.channels ?? [])" :key="row.channel" class="flex items-center text-gray-600 gap-3">
+                                                <span>
+                                                    <svg v-if="row.available" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M14.25 8.75c-.5 2.5-2.385 4.854-5.03 5.38A6.25 6.25 0 0 1 3.373 3.798C5.187 1.8 8.25 1.25 10.75 2.25"/><path d="m5.75 7.75l2.5 2.5l6-6.5"/></g></svg>
+                                                    <svg v-else class="text-red-500" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 26 26"><g fill="currentColor"><path d="M10.172 17.243a1 1 0 1 1-1.415-1.415l7.071-7.07a1 1 0 1 1 1.415 1.414z"/><path d="M8.757 10.172a1 1 0 0 1 1.415-1.415l7.07 7.071a1 1 0 1 1-1.414 1.415z"/><path fill-rule="evenodd" d="M13 24c6.075 0 11-4.925 11-11S19.075 2 13 2S2 6.925 2 13s4.925 11 11 11m0 2c7.18 0 13-5.82 13-13S20.18 0 13 0S0 5.82 0 13s5.82 13 13 13" clip-rule="evenodd"/></g></svg>
+                                                </span>
+                                                <h3>{{ row.label }}</h3>
+                                            </div>
                                             <div v-for="(value, key) in filteredAddons(item)" class="flex items-center text-gray-600 gap-3">
                                                 <span>
                                                     <svg v-if="value == true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M14.25 8.75c-.5 2.5-2.385 4.854-5.03 5.38A6.25 6.25 0 0 1 3.373 3.798C5.187 1.8 8.25 1.25 10.75 2.25"/><path d="m5.75 7.75l2.5 2.5l6-6.5"/></g></svg>
@@ -566,7 +573,7 @@ import { computed, onMounted, ref } from 'vue';
         }
         
         return Object.entries(props.addons).reduce((acc, [key, value]) => {
-            if(value === 1 && addons.hasOwnProperty(key)){
+            if(value === 1 && key !== 'Web Chat' && addons.hasOwnProperty(key)){
                 acc[key] = addons[key];
             }
             return acc;

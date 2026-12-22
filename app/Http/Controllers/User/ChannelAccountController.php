@@ -8,6 +8,7 @@ use App\Services\Messaging\Channel;
 use App\Services\Messaging\ChannelAccountConnector;
 use App\Services\Messaging\ChannelManager;
 use App\Services\Messaging\ChannelSettingsCatalog;
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -52,6 +53,9 @@ class ChannelAccountController extends Controller
             'whatsappConnected' => $this->channels->whatsappPseudoAccount($organizationId) !== null,
             'webChat' => $this->catalog->webChatSummary($organizationId),
             'emailChannel' => $this->catalog->emailSummary($organizationId),
+            // قنوات تعرضها الصفحة مقفولة ومعها «ترقية الباقة».
+            'closedChannels' => PlanChannels::closedFor($organizationId),
+            'webChatOnPlatform' => PlanChannels::webChatOnPlatform(),
             // بدونها يختفي رابط «إعدادات الأتمتة» من الشريط الجانبي هنا.
             'modules' => Addon::get(),
         ]);
@@ -72,6 +76,7 @@ class ChannelAccountController extends Controller
         return Inertia::render('User/Settings/Channel', [
             'title' => $card['label'],
             'card' => $card,
+            'available' => $card['available'],
             'webhookBaseUrl' => rtrim(config('app.url'), '/') . '/webhook/channel',
             'pendingSelection' => $this->pendingSelectionFor($organizationId, $channel),
             'modules' => Addon::get(),

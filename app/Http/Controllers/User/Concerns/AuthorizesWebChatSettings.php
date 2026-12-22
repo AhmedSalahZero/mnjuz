@@ -20,6 +20,15 @@ trait AuthorizesWebChatSettings
             abort(403);
         }
 
+        return $this->webChatManagerOrganizationId();
+    }
+
+    /** المالك أو المدير وحدهما، بلا نظر إلى الباقة: إيقاف النافذة مسموح دائماً. */
+    protected function webChatManagerOrganizationId(): int
+    {
+        $organizationId = (int) session()->get('current_organization');
+        abort_unless($organizationId > 0, 403);
+
         $role = Team::where('organization_id', $organizationId)->where('user_id', auth()->id())->value('role');
 
         if (OrganizationRole::isAgent($role)) {

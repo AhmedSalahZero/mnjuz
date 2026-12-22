@@ -10,6 +10,7 @@ use App\Services\Messaging\Contracts\OAuthResult;
 use App\Services\Messaging\Contracts\SupportsOAuth;
 use App\Services\Messaging\Exceptions\ChannelConfigurationException;
 use App\Services\Messaging\OAuth\OAuthState;
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
@@ -46,6 +47,10 @@ class ChannelOAuthController extends Controller
                 'type' => 'error',
                 'message' => __('Unknown channel.'),
             ]);
+        }
+
+        if (!PlanChannels::allows($organizationId, $channel)) {
+            return $this->back('error', PlanChannels::message($channel), $channel);
         }
 
         $driver = $this->channels->driver($channel);
@@ -117,6 +122,13 @@ class ChannelOAuthController extends Controller
             return $this->back('error', __('Your session changed during the authorization. Start again.'), $normalized);
         }
 
+        // أقفلها السوبر أدمن والتاجر في صفحة المنصّة: لا نبدّل الـ code ولا نحفظ.
+        if (!PlanChannels::allows($state['organization_id'], $normalized)) {
+            $this->logRefusal($normalized, PlanChannels::CODE);
+
+            return $this->back('error', PlanChannels::message($normalized), $normalized);
+        }
+
         $code = (string) $request->input('code', '');
 
         if ($code === '') {
@@ -179,6 +191,13 @@ class ChannelOAuthController extends Controller
             session()->forget(self::PENDING_KEY);
 
             return $this->back('error', __('Your session changed during the authorization. Start again.'));
+        }
+
+        if (!PlanChannels::allows((int) $pending['organization_id'], (string) $pending['channel'])) {
+            session()->forget(self::PENDING_KEY);
+            $this->logRefusal((string) $pending['channel'], PlanChannels::CODE);
+
+            return $this->back('error', PlanChannels::message($pending['channel']), $pending['channel']);
         }
 
         $account = OAuthResult::choices($pending['accounts'])->find($validated['external_id']);

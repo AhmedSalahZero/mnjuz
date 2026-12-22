@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreEmailChannel;
 use App\Models\Addon;
 use App\Services\Email\EmailChannelSettings;
+use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use Inertia\Inertia;
 
 /**
@@ -33,6 +35,7 @@ class EmailChannelController extends Controller
             'account' => $view['account'],
             'smtp' => $view['smtp'],
             'ports' => $view['ports'],
+            'available' => PlanChannels::allows($this->organizationId(), Channel::EMAIL),
             'modules' => Addon::get(),
         ]);
     }

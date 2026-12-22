@@ -57,7 +57,7 @@
 					!formLoading &&
 					!displayTemplate
 				" class="w-full py-4">
-					<ChatForm :contact="contact" :simpleForm="simpleForm" :alwaysWideComposer="alwaysWideComposer" :chatLimitReached="isChatLimitReached"
+					<ChatForm :contact="contact" :simpleForm="simpleForm" :alwaysWideComposer="alwaysWideComposer" :chatLimitReached="isChatLimitReached" :closedChannels="props.closedChannels"
 						:composerLock="composerLock" :takingOver="takingOver"
 						:replyLockEnabled="!!contact?.reply_state?.reply_lock_enabled"
 						:replyLockPingSeconds="contact?.reply_state?.reply_lock_ping_seconds"
@@ -108,6 +108,8 @@ const props = defineProps({
 	pusherSettings: Object,
 	organizationId: Number,
 	isChatLimitReached: Boolean,
+	// قنوات خارج باقة المنشأة: تُقرأ محادثاتها ولا يُرد عليها.
+	closedChannels: { type: Array, default: () => [] },
 	toggleNavBar: Function,
 	settings: Object,
 	status: String,

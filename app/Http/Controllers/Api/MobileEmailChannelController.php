@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreEmailChannel;
 use App\Services\ActivityLogger;
 use App\Services\Email\EmailChannelSettings;
+use App\Services\Messaging\ChannelSettingsResult;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -58,6 +59,10 @@ class MobileEmailChannelController extends Controller
             return $this->fail(400, __('The provided data is invalid.'), $e->errors());
         }
 
+        if ($result->isError()) {
+            return $this->refused($result);
+        }
+
         ActivityLogger::log(ActivityLogger::SETTINGS_UPDATED, __('Email'), null, null, [], $organizationId);
 
         return $this->ok($this->email->view($result->account), $result->message);
@@ -73,7 +78,15 @@ class MobileEmailChannelController extends Controller
         $result = $this->email->sendTest($this->organizationId($request), (string) $request->user()->email);
 
         return $result->isError()
-            ? $this->fail(422, $result->message)
+            ? $this->refused($result)
             : $this->ok(null, $result->message);
+    }
+
+    /** القناة خارج الباقة 403 ومعها الكود، وغيرها 422 كما كان. */
+    private function refused(ChannelSettingsResult $result): JsonResponse
+    {
+        return $result->code === ChannelSettingsResult::NOT_IN_PLAN
+            ? $this->fail(403, $result->message, null, $result->code)
+            : $this->fail(422, $result->message);
     }
 }

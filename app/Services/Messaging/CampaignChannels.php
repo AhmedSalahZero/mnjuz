@@ -3,6 +3,7 @@
 namespace App\Services\Messaging;
 
 use App\Models\ChannelAccount;
+use App\Services\Subscription\PlanChannels;
 
 /**
  * قنوات الحملات كما يختار منها التاجر: واتساب (الافتراضية)، تيليجرام،
@@ -178,11 +179,13 @@ final class CampaignChannels
     /**
      * خيارات المنتقي: القنوات الأربع دائماً، والمربوطة منها قابلة للاختيار.
      *
-     * @return array<int, array{value: string, label: string, connected: bool, coming_soon: bool, connect_url: ?string, rules: array}>
+     * @return array<int, array{value: string, label: string, connected: bool, coming_soon: bool, available: bool, connect_url: ?string, rules: array}>
      */
     public static function options(int $organizationId, bool $canManage): array
     {
-        return array_map(function (string $channel) use ($organizationId, $canManage) {
+        $closed = PlanChannels::closedFor($organizationId);
+
+        return array_map(function (string $channel) use ($organizationId, $canManage, $closed) {
             $comingSoon = in_array($channel, self::COMING_SOON, true);
 
             return [
@@ -190,6 +193,8 @@ final class CampaignChannels
                 'label' => __(Channel::label($channel)),
                 'connected' => !$comingSoon && self::isConnected($organizationId, $channel),
                 'coming_soon' => $comingSoon,
+                // القناة في باقة المنشأة (PlanChannels).
+                'available' => !in_array($channel, $closed, true),
                 // الموظّف لا يدير القنوات: لا رابط ربط له.
                 'connect_url' => $comingSoon || !$canManage ? null : self::connectUrl($channel),
                 'rules' => self::rules($channel),

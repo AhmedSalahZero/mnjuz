@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller as BaseController;
 use App\Http\Requests\StoreSubscriptionPlan;
 use App\Models\Addon;
 use App\Models\Setting;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionPlanService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -54,6 +55,7 @@ class SubscriptionPlanController extends BaseController
             'title' => __('Subscription plans'), 
             'plan' => $plan,
             'addons' => $this->orderedPlanRestrictedAddonNames(),
+            'channels' => PlanChannels::form($plan),
             'enable_ai_billing' => Setting::where('key', 'enable_ai_billing')->value('value') ?? 0,
         ]);
     }
@@ -71,6 +73,7 @@ class SubscriptionPlanController extends BaseController
             'title' => __('Subscription plans'), 
             'plan' => $plan,
             'addons' => $this->orderedPlanRestrictedAddonNames(),
+            'channels' => PlanChannels::form($plan),
             'enable_ai_billing' => Setting::where('key', 'enable_ai_billing')->value('value') ?? 0,
         ]);
     }
@@ -178,6 +181,7 @@ class SubscriptionPlanController extends BaseController
 
     /**
      * Plan addon toggles: stable alphabetical order, with "Working Hours" immediately after "Mobile App".
+     * زر المحادثة المباشرة في قسم القنوات، لا هنا.
      *
      * @return array<int, string>
      */
@@ -185,6 +189,7 @@ class SubscriptionPlanController extends BaseController
     {
         $names = Addon::where('status', 1)
             ->where('is_plan_restricted', 1)
+            ->where('name', '!=', PlanChannels::WEB_CHAT_ADDON)
             ->orderBy('name')
             ->pluck('name')
             ->values()

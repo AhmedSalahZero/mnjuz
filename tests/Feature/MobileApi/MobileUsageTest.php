@@ -289,8 +289,9 @@ class MobileUsageTest extends MobileChannelsTestCase
         $this->getJson('/api/v1/campaigns/options')->assertOk();
 
         // مسارات الـ API بلا RequestLookupCache: featureLimit وisSubscriptionActive
-        // وغيرهما يقرأ كلٌّ منها بنفسه كما كان. الإضافة هنا قراءة واحدة لا اثنتان.
-        $this->assertLessThanOrEqual(4, $reads);
+        // وغيرهما يقرأ كلٌّ منها بنفسه كما كان. الإضافة هنا قراءة واحدة لا اثنتان،
+        // وقراءة واحدة لقنوات الباقة مهما كان عدد القنوات.
+        $this->assertLessThanOrEqual(5, $reads);
     }
 
     /** «إعادة إرسال الفاشل» من التطبيق: أكبر من المتبقّي تُرفض، وفي حدوده تُقبل. */

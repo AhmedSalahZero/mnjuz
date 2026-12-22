@@ -5,6 +5,7 @@ namespace Tests\Feature\WebChat;
 use App\Events\NewChatEvent;
 use App\Events\WebChatVisitorEvent;
 use App\Jobs\SendTextMessageJob;
+use App\Models\Addon;
 use App\Models\AutoReply;
 use App\Models\ChannelAccount;
 use App\Models\Chat;
@@ -26,6 +27,7 @@ use Modules\FlowBuilder\Models\FlowLog;
 use Modules\FlowBuilder\Services\ActionExecutionService;
 use Modules\IntelliReply\Services\AIResponseService;
 use Tests\Feature\FlowBuilder\FlowBuilderTestCase;
+use Tests\Support\ClosesPlanChannels;
 
 /**
  * البوت على المحادثة المباشرة: نفس الردود الآلية والـ flows والمساعد الذكي
@@ -33,6 +35,8 @@ use Tests\Feature\FlowBuilder\FlowBuilderTestCase;
  */
 class AutomationTest extends FlowBuilderTestCase
 {
+    use ClosesPlanChannels;
+
     private ChannelAccount $widget;
     private WebChatVisitor $visitor;
     private Contact $web;
@@ -43,6 +47,9 @@ class AutomationTest extends FlowBuilderTestCase
 
         Event::fake([NewChatEvent::class, WebChatVisitorEvent::class]);
         Http::fake();
+        // المحادثة المباشرة تحتاج أن تكون في الباقة.
+        Addon::where('name', 'Web Chat')->update(['status' => 1, 'is_active' => 1]);
+        $this->openChannels(Channel::WEBCHAT);
 
         $this->widget = app(WebChatWidgetService::class)->ensureForOrganization($this->organization->id, 'متجر الاختبار');
         $this->visitor = WebChatVisitor::create([

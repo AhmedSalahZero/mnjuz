@@ -6,6 +6,7 @@ use App\Helpers\MessagingWindowHelper;
 use App\Models\Contact;
 use App\Services\Broadcasting\BroadcastProvider;
 use App\Services\Messaging\Contracts\AutomationSender;
+use App\Services\Subscription\PlanChannels;
 use App\Services\WebChat\WebChatMessagePresenter;
 use App\Services\WhatsappService;
 use Illuminate\Support\Facades\Log;
@@ -162,6 +163,10 @@ class ChannelAutomationTransport implements AutomationSender
             }
 
             $channel = $contact->channel ?: Channel::DEFAULT;
+
+            if (!PlanChannels::allowsContact($contact)) {
+                return ChannelOutboundSender::failure(PlanChannels::message($channel), PlanChannels::CODE);
+            }
 
             if (!AutomationChannels::allows($contact)) {
                 return ChannelOutboundSender::failure(__('Automated replies are off on :channel.', ['channel' => Channel::label($channel)]), 'automation_disabled');

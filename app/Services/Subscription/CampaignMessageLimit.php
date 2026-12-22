@@ -63,40 +63,8 @@ final class CampaignMessageLimit
             return [];
         }
 
-        $campaignIds = Campaign::where('organization_id', $organizationId)
-            ->where('channel', $channel)
-            ->where('status', 'ongoing')
-            ->whereNull('deleted_at')
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        if ($campaignIds === []) {
-            return [];
-        }
-
-        // بالمعرّفات دفعةً دفعة كـ resetStuckOngoingLogs: UPDATE واحد على حملة
-        // بعشرات الآلاف يقفل كل صفّ يمرّ عليه حتى ينتهي، فينتظره كل بلاغ حالة
-        // وكل إرسال على campaign_logs.
-        $metadata = self::failureMetadata();
-
-        \App\Models\CampaignLog::whereIn('campaign_id', $campaignIds)
-            ->where('status', 'pending')
-            ->select('id')
-            ->chunkById(self::CLOSE_CHUNK, function ($logs) use ($metadata) {
-                \App\Models\CampaignLog::whereIn('id', $logs->pluck('id'))
-                    ->where('status', 'pending')
-                    ->update([
-                        'status' => 'failed',
-                        'metadata' => $metadata,
-                        'updated_at' => now(),
-                    ]);
-            });
-
-        return $campaignIds;
+        return PendingCampaignLogs::close($organizationId, $channel, self::failureMetadata());
     }
-
-    private const CLOSE_CHUNK = 500;
 
     /** metadata السجلّ المُغلق: شكل ردّ ChannelOutboundSender::failure بلا success. */
     public static function failureMetadata(): string

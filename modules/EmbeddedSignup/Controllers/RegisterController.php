@@ -23,6 +23,11 @@ class RegisterController extends BaseController
     public function handleSignup(Request $request){
         $organizationId = session()->get('current_organization');
 
+        // الباقة لا تشمل واتساب: قبل أي نداء لـ Meta.
+        if ($refusal = \App\Services\Messaging\ChannelSettingsResult::planRefusal((int) $organizationId, \App\Services\Messaging\Channel::WHATSAPP)) {
+            return back()->with('status', $refusal->toFlash());
+        }
+
         // Coexistence: onboard an existing WhatsApp Business App number (do NOT migrate it off the app)
         $isCoexistence = (bool) $request->input('coexistence');
 

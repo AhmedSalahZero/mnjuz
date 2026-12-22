@@ -6,6 +6,7 @@ use App\Http\Resources\SubscriptionPlanResource;
 use App\Models\PaymentGateway;
 use App\Models\SubscriptionPlan;
 use App\Services\StripeService;
+use App\Services\Subscription\PlanChannels;
 use DB;
 
 class SubscriptionPlanService
@@ -48,7 +49,7 @@ class SubscriptionPlanService
             'price' => $request->input('price'),
             'period' => $request->input('period'),
             'status' => $request->input('status'),
-            'metadata' => json_encode([
+            'metadata' => json_encode(PlanChannels::applyTo([
                 'campaign_limit' => $request->input('campaign_limit'),
                 'message_limit' => $request->input('message_limit'),
                 'contacts_limit' => $request->input('contacts_limit'),
@@ -65,7 +66,7 @@ class SubscriptionPlanService
                 'activity_log' => $request->input('activity_log', 0),
                 'rating_delete' => $request->input('rating_delete', 0),
                 'setup_fee' => $request->input('setup_fee', 0),
-            ]),
+            ], $request->input('channels'))),
         ]);
 
         $stripe = PaymentGateway::where('name', 'Stripe')->first();
@@ -100,7 +101,9 @@ class SubscriptionPlanService
         $metadata['receive_messages_after_expiration'] = $request->input('receive_messages_after_expiration') == true ? 1 : 0;
         $metadata['ai_text_response_limit'] = $request->input('ai_text_response_limit');
         $metadata['ai_audio_response_limit'] = $request->input('ai_audio_response_limit');
+        $savedWebChat = $metadata['addons'][PlanChannels::WEB_CHAT_ADDON] ?? null;
         $metadata['addons'] = $request->input('addons', []);
+        $metadata = PlanChannels::applyTo($metadata, $request->input('channels'), $savedWebChat);
         $metadata['contact_categories_enabled'] = $request->input('contact_categories_enabled', 0);
         $metadata['ice_breakers'] = $request->input('ice_breakers', 0);
         $metadata['shortcuts'] = $request->input('shortcuts', 0);

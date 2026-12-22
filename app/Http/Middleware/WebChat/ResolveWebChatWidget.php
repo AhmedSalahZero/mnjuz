@@ -12,8 +12,8 @@ use Illuminate\Http\Request;
 /**
  * الـ widget صاحب المفتاح في المسار، أو 404.
  *
- * ردّ واحد لكل أسباب الرفض — مفتاح مجهول، widget موقوف، إضافة غير مفعّلة
- * في الباقة: لا نكشف لمن يجرّب المفاتيح أيّها موجود.
+ * ردّ واحد لكل أسباب الرفض — مفتاح مجهول، widget موقوف، إضافة موقوفة على
+ * المنصة (servesWidget): لا نكشف لمن يجرّب المفاتيح أيّها موجود.
  */
 class ResolveWebChatWidget
 {
@@ -32,7 +32,7 @@ class ResolveWebChatWidget
         if (!$account
             || !$account->isActive()
             || (!WebChatSettings::for($account)['enabled'] && !self::isPreview($request))
-            || !WebChatWidgetService::moduleEnabled((int) $account->organization_id)
+            || !WebChatWidgetService::servesWidget((int) $account->organization_id)
         ) {
             return self::notFound();
         }

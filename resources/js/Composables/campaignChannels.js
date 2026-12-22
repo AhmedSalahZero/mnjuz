@@ -6,8 +6,8 @@
  * منطق خالص ليُختبر في node.
  */
 
-/** قناة تُختار الآن: مربوطة وليست «قريباً». */
-export const isSelectableChannel = (option) => Boolean(option?.connected) && !option?.coming_soon
+/** قناة تُختار الآن: مربوطة، في باقة المنشأة، وليست «قريباً». */
+export const isSelectableChannel = (option) => Boolean(option?.connected) && !option?.coming_soon && option?.available !== false
 
 /** واتساب إن كانت مربوطة، وإلّا أوّل قناة مربوطة، وإلّا واتساب. */
 export const initialCampaignChannel = (options = []) => {

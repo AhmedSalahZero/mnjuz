@@ -7,7 +7,9 @@ use App\Models\ChannelAccount;
 use App\Models\Contact;
 use App\Models\EmailUnsubscribe;
 use App\Services\Messaging\CampaignChannels;
+use App\Services\Messaging\Channel;
 use App\Services\Messaging\ChannelOutboundSender;
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
@@ -43,6 +45,10 @@ class EmailCampaignSender
 
     public function send(Campaign $campaign, Contact $contact): object
     {
+        if (!PlanChannels::allows((int) $campaign->organization_id, Channel::EMAIL)) {
+            return ChannelOutboundSender::failure(PlanChannels::message(Channel::EMAIL), PlanChannels::CODE);
+        }
+
         // الحساب الفعّال الآن لا المحفوظ على الحملة: إعادة ربط البريد لا تُفشل
         // الحملات المجدولة.
         $account = CampaignChannels::emailAccount((int) $campaign->organization_id);

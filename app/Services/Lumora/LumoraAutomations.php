@@ -15,6 +15,7 @@ use App\Models\Template;
 use App\Helpers\WhatsappConnectionHelper;
 use App\Services\ContactService;
 use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionService;
 use App\Services\TemplateDynamicFields;
 use App\Services\WhatsappService;
@@ -201,6 +202,7 @@ class LumoraAutomations
             // باقة لامورا لا تشمل الـ API الآن: لا يحتاج ربطاً جديداً.
             $rule->connection->status !== LumoraConnection::STATUS_ACTIVE => 'lumora_plan',
             WhatsappConnectionHelper::errorFor($organizationId) !== null => 'whatsapp_not_connected',
+            !PlanChannels::allows($organizationId, Channel::WHATSAPP) => PlanChannels::CODE,
             SubscriptionService::hasReachedMonthlyMessageLimit($organizationId) => 'message_limit',
             default => null,
         };

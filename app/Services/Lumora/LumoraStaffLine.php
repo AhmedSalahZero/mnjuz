@@ -35,6 +35,7 @@ class LumoraStaffLine
         'flow_done' => 'Lumora: the customer request from the flow was completed (:reference), and the customer got the result.',
         'flow_failed' => 'Lumora: the customer request from the flow could not be completed, and the customer got an apology.',
         'flow_limit' => 'Lumora: the monthly message limit is reached, so the customer did not get the result of their request from the flow. Check the request in Lumora and contact the customer.',
+        'flow_channel' => 'Lumora: the channel of this conversation is not in your plan, so the customer did not get the result of their request from the flow. Check the request in Lumora and contact the customer.',
         'flow_unsent' => 'Lumora: we could not confirm that the customer got the result of their request from the flow. Check the request in Lumora and contact the customer.',
     ];
 

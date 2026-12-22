@@ -59,6 +59,11 @@ export const emailStatus = (summary) => {
     return { key: 'Not connected', tone: 'muted', detail: null }
 }
 
+/** القناة خارج الباقة: السبب مكان الحالة، واسم الحساب المربوط يبقى ظاهراً. */
+export const inPlanStatus = (status, available) => (available
+    ? status
+    : { key: 'Not in your plan', tone: 'muted', detail: status.detail })
+
 /** لون النقطة لكل نبرة. */
 export const toneDotClass = (tone) => ({
     success: 'bg-green-500',

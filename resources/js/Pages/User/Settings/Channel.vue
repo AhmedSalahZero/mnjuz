@@ -14,10 +14,13 @@ import { toast } from 'vue3-toastify'
 import SettingLayout from './Layout.vue'
 import ChannelIcon from '@/Components/ChannelIcon.vue'
 import AlertModal from '@/Components/AlertModal.vue'
-import { channelCardStatus, toneDotClass } from '@/Composables/channelStatus.js'
+import ChannelNotInPlan from '@/Components/ChannelNotInPlan.vue'
+import { channelCardStatus, inPlanStatus, toneDotClass } from '@/Composables/channelStatus.js'
 
 const props = defineProps({
     card: { type: Object, required: true },
+    // false: القناة خارج الباقة، فلا ربط هنا ويبقى الفصل.
+    available: { type: Boolean, default: true },
     webhookBaseUrl: { type: String, default: '' },
     pendingSelection: { type: Object, default: null },
     modules: { type: Array, default: () => [] },
@@ -32,7 +35,7 @@ const showDisconnect = ref(false)
 const pendingDisconnect = ref(null)
 
 const card = computed(() => props.card)
-const status = computed(() => channelCardStatus(props.card))
+const status = computed(() => inPlanStatus(channelCardStatus(props.card), props.available))
 
 /** عنوان الـ webhook الذي يلصقه المستخدم في لوحة المنصّة. */
 const webhookUrl = computed(() => {
@@ -89,6 +92,7 @@ const askDisconnect = (account) => {
 }
 
 const disconnect = () => {
+    showDisconnect.value = false
     if (!pendingDisconnect.value) return
 
     router.delete(`/settings/channels/${pendingDisconnect.value.uuid}`, {
@@ -129,6 +133,8 @@ const windowLabel = (hours) => (hours === null || hours === undefined
                         </div>
                     </section>
 
+                    <ChannelNotInPlan v-if="!available" :connected="Boolean(card.account)" />
+
                     <!-- الحساب المربوط -->
                     <section v-if="card.account" class="bg-white border border-slate-200 rounded-lg p-4 text-sm">
                         <div class="flex items-start gap-3 flex-wrap">
@@ -162,7 +168,7 @@ const windowLabel = (hours) => (hours === null || hours === undefined
                             </button>
                         </div>
 
-                        <div v-if="card.account.needs_reauthorization"
+                        <div v-if="card.account.needs_reauthorization && available"
                              class="mt-3 text-xs bg-amber-50 text-amber-800 border border-amber-200 rounded-md px-3 py-2">
                             {{ $t('The connection expired. Enter the credentials again below to reconnect.') }}
                             <div v-if="card.account.last_error" class="mt-1 opacity-75">
@@ -172,7 +178,7 @@ const windowLabel = (hours) => (hours === null || hours === undefined
                     </section>
 
                     <!-- اختيار الحساب بعد تفويض أعاد أكثر من واحد -->
-                    <section v-if="pendingSelection" class="bg-amber-50/50 border border-amber-200 rounded-lg p-4 text-sm">
+                    <section v-if="available && pendingSelection" class="bg-amber-50/50 border border-amber-200 rounded-lg p-4 text-sm">
                         <h3 class="text-sm font-medium mb-1">{{ $t('Choose the account to connect') }}</h3>
                         <p class="text-xs text-slate-500 mb-3">
                             {{ $t('You authorized more than one account. Pick the one that receives your customers’ messages.') }}
@@ -213,7 +219,7 @@ const windowLabel = (hours) => (hours === null || hours === undefined
                     </section>
 
                     <!-- الربط بالتفويض -->
-                    <section v-else-if="card.uses_oauth" class="bg-white border border-slate-200 rounded-lg p-4 text-sm">
+                    <section v-else-if="available && card.uses_oauth" class="bg-white border border-slate-200 rounded-lg p-4 text-sm">
                         <h3 class="text-sm font-medium mb-1">
                             {{ card.account ? $t('Reconnect {channel}', { channel: card.label }) : $t('Connect {channel}', { channel: card.label }) }}
                         </h3>
@@ -235,7 +241,7 @@ const windowLabel = (hours) => (hours === null || hours === undefined
                     </section>
 
                     <!-- الربط بلصق توكن (تيليجرام) -->
-                    <section v-else class="bg-white border border-slate-200 rounded-lg p-4 text-sm">
+                    <section v-else-if="available" class="bg-white border border-slate-200 rounded-lg p-4 text-sm">
                         <h3 class="text-sm font-medium mb-1">
                             {{ card.account ? $t('Update credentials') : $t('Connect {channel}', { channel: card.label }) }}
                         </h3>
@@ -296,8 +302,8 @@ const windowLabel = (hours) => (hours === null || hours === undefined
             </div>
         </div>
 
-        <AlertModal v-model="showDisconnect" :label="$t('Disconnect channel')" @confirm="disconnect">
-            {{ $t('Messages will stop arriving from this account. Past conversations are kept.') }}
-        </AlertModal>
+        <AlertModal v-model="showDisconnect" :label="$t('Disconnect channel')"
+            :description="$t('Messages will stop arriving from this account. Past conversations are kept.')"
+            @confirm="disconnect" />
     </SettingLayout>
 </template>

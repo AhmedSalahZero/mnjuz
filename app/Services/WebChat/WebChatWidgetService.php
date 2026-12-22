@@ -4,6 +4,7 @@ namespace App\Services\WebChat;
 
 use App\Models\ChannelAccount;
 use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -79,6 +80,37 @@ class WebChatWidgetService
         });
     }
 
+    /**
+     * هل تظهر النافذة على موقع التاجر؟ نعم ولو أقفلت باقته المحادثة المباشرة:
+     * الزائر يكتب والرسائل تُحفظ، والرد وحده مقفول (PlanChannels).
+     *
+     * لا تظهر حين تكون الإضافة موقوفة على المنصة كلها، أو المنشأة بلا باقة
+     * ولا تجربة سارية. وانتهاء الاشتراك يوقف الاستقبال في acceptsInbound.
+     */
+    public static function servesWidget(int $organizationId): bool
+    {
+        return Cache::remember("webchat_serves_widget_{$organizationId}", 60, function () use ($organizationId) {
+            $subscription = \App\Services\SubscriptionService::subscriptionWithPlan($organizationId);
+
+            return $subscription !== null
+                && ($subscription->plan !== null || ($subscription->status === 'trial' && !$subscription->hasEnded()))
+                && PlanChannels::webChatOnPlatform();
+        });
+    }
+
+    /**
+     * يوقف نافذة المنشأة ولو كانت القناة خارج باقتها. null = لا نافذة لها:
+     * الإيقاف لا ينشئ واحدة.
+     */
+    public function stop(int $organizationId): ?ChannelAccount
+    {
+        $account = $this->forOrganization($organizationId);
+        $account?->forceFill(['settings' => array_replace((array) ($account->settings ?? []), ['enabled' => false])])->save();
+
+        return $account;
+    }
+
+    /** هل يدير التاجر النافذة ويرد عليها؟ الإضافة «Web Chat» في باقته. */
     public static function moduleEnabled(int $organizationId): bool
     {
         return Cache::remember("webchat_module_enabled_{$organizationId}", 60, function () use ($organizationId) {

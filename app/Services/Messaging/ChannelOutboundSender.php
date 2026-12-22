@@ -7,6 +7,7 @@ use App\Models\Chat;
 use App\Models\Contact;
 use App\Services\Messaging\Contracts\ChannelDriver;
 use App\Services\Messaging\Contracts\SupportsInteractive;
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -33,6 +34,10 @@ class ChannelOutboundSender
      */
     public function deliver(ChannelDriver $driver, ChannelAccount $account, Contact $contact, string $text, ?array $media, array $record = []): object
     {
+        if ($refusal = $this->planRefusal($contact)) {
+            return $refusal;
+        }
+
         try {
             [$result, $metadata, $mediaRow, $followUp] = $this->dispatch($driver, $account, $contact, $text, $media);
         } catch (\Throwable $e) {
@@ -76,6 +81,10 @@ class ChannelOutboundSender
      */
     public function deliverInteractive(ChannelDriver $driver, ChannelAccount $account, Contact $contact, OutboundInteractive $message, array $record = []): object
     {
+        if ($refusal = $this->planRefusal($contact)) {
+            return $refusal;
+        }
+
         if (!$driver instanceof SupportsInteractive || !$driver->capabilities()->interactive) {
             return $this->deliver($driver, $account, $contact, $message->fallbackText(), null, $record);
         }
@@ -104,6 +113,14 @@ class ChannelOutboundSender
         );
 
         return self::success($result, $chat);
+    }
+
+    /** قناة أقفلتها الباقة لا يخرج عليها شيء. null = مفتوحة. */
+    private function planRefusal(Contact $contact): ?object
+    {
+        return PlanChannels::allowsContact($contact)
+            ? null
+            : self::failure(PlanChannels::message($contact->channel), PlanChannels::CODE);
     }
 
     /** فشل بشكل ردّ WhatsappService. الكود نصّ دائماً: لا يُخلط بأكواد Meta التي تُعاد معها المحاولة. */

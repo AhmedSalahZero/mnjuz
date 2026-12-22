@@ -464,3 +464,32 @@ POST /channel-templates/telegram
 - حدث `NewChatEvent` يحمل `channel` قناة **جهة الاتصال**، و`channel_username`.
 - حالات التسليم والقراءة على غير واتساب لا تصل لحظياً: تظهر في المزامنة التالية.
 - إشعار FCM يحمل `channel` و`contactUuid`. افتح المحادثة بـ `contactUuid`.
+
+---
+
+## Channels in the plan (new, 22 December 2026)
+
+The plan of the organization now decides which channels it can send on. A closed channel still receives customer messages. Replies, automation, campaigns and connecting are refused until the plan includes it.
+
+**`available`** is a new boolean. It was added, and nothing else changed:
+
+| Endpoint | Where |
+|---|---|
+| `GET /channels` | `data.channels[].available` |
+| `GET /settings/channels` | `data.whatsapp.available`, `data.channels[].available`, `data.email.available`, `data.webchat.available` |
+| `GET /campaigns/options` | each item of the channel list |
+
+When `available` is `false`:
+
+- In a conversation, hide the message box and show a note such as "This channel is not available in your plan". Keep showing the messages.
+- In the campaign form, show the channel but do not let the user pick it.
+- In the channels screen, show the channel as locked. If it is connected, keep the disconnect button. Disconnecting always works.
+
+**Refusal.** Every send endpoint, connecting a channel, saving the email settings and resending a failed campaign can return:
+
+```json
+{ "statusCode": 403, "success": false, "code": "channel_not_in_plan",
+  "message": "Telegram is not available in your plan. Upgrade your plan to use it." }
+```
+
+Show `message` as it arrives. It is already in the language of the user. Do not retry.

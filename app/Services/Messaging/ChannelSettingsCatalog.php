@@ -4,6 +4,7 @@ namespace App\Services\Messaging;
 
 use App\Models\ChannelAccount;
 use App\Services\Messaging\Contracts\SupportsOAuth;
+use App\Services\Subscription\PlanChannels;
 use App\Services\WebChat\WebChatSettings;
 use App\Services\WebChat\WebChatWidgetService;
 
@@ -29,6 +30,7 @@ class ChannelSettingsCatalog
     {
         $accounts = $this->channels->accountsFor($organizationId)->keyBy('channel');
 
+        $closed = PlanChannels::closedFor($organizationId);
         $cards = [];
 
         foreach (Channel::connectable() as $channel) {
@@ -43,6 +45,8 @@ class ChannelSettingsCatalog
                 // يُترجم هنا عند العرض: label() نفسها تغذّي رسائل الخادم أيضاً.
                 'label' => __(Channel::label($channel)),
                 'account' => $account?->toSettingsArray(),
+                // القناة في باقة المنشأة (PlanChannels). المقفولة تُعرض ولا تُربط.
+                'available' => !in_array($channel, $closed, true),
                 'fields' => $this->fieldsFor($channel),
                 'capabilities' => $capabilities->toArray(),
                 'notes' => $this->notesFor($channel),
@@ -75,6 +79,9 @@ class ChannelSettingsCatalog
             'connected' => $account !== null && $account->isActive(),
             'needs_attention' => $account !== null && !$account->isActive(),
             'from_address' => $account?->username,
+            // للفصل من بطاقة القناة وهي خارج الباقة.
+            'uuid' => $account?->uuid,
+            'available' => PlanChannels::allows($organizationId, Channel::EMAIL),
         ];
     }
 

@@ -176,3 +176,9 @@ contact_uuid=6f1c…  upload_id=…  index=0  total=3  chunk=@…  file_name=vid
 - أيقونة القناة: `channel = "webchat"` — ارسم أيقونة محادثة (لون مقترح `#16a34a`).
 - الإشعارات وصندوق المحادثات والتذاكر والإسناد كما هي.
 - علامات القراءة: حين يقرأ الزائر الردّ تصل حالة `read` بنفس البثّ المعتاد.
+
+## Turn off the chat window (new, 22 December 2026)
+
+`POST /api/v1/settings/webchat/stop`, for the owner and the manager. No body.
+
+It turns the chat window off on the website. It works even when the plan does not include Web Chat, while the other Web Chat settings return `403` with `"code": "channel_not_in_plan"`. The window can be turned on again from the settings once the plan includes Web Chat.

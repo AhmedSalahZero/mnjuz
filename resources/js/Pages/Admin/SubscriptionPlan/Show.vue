@@ -68,6 +68,22 @@
                 </div>
                 <div class="sm:flex py-5 border-b">
                     <div class="hidden sm:block w-[40%] mb-1">
+                        <h1 class="text-sm text-gray-500 tracking-[0px]">{{ $t('Channels') }}</h1>
+                        <p class="text-xs text-slate-700">{{ $t('Select the channels that are available in this plan') }}</p>
+                    </div>
+                    <div class="sm:w-[60%]">
+                        <h2 class="sm:hidden text-sm text-gray-500 mb-3">{{ $t('Channels') }}</h2>
+                        <div class="sm:w-[80%] grid gap-x-6 gap-y-4 grid-cols-2">
+                            <div v-for="row in props.channels" :key="row.channel">
+                                <div class="text-sm mb-2">{{ row.label }}</div>
+                                <FormToggleSwitch v-model="form.channels[row.channel]"/>
+                            </div>
+                        </div>
+                        <p v-if="form.errors.channels" class="text-xs text-red-600 mt-2">{{ form.errors.channels }}</p>
+                    </div>
+                </div>
+                <div class="sm:flex py-5 border-b">
+                    <div class="hidden sm:block w-[40%] mb-1">
                         <h1 class="text-sm text-gray-500 tracking-[0px]">{{ $t('Addons access') }}</h1>
                         <p class="text-xs text-slate-700">{{ $t('Select addons that are available in this plan') }}</p>
                     </div>
@@ -179,20 +195,28 @@
                 </div>
             </form>
         </div>
+
+        <AlertModal v-model="showChannelsWarning"
+            :label="$t('Turn off channels in use?')"
+            :description="channelsWarning"
+            :confirmButtonText="$t('Save')"
+            @confirm="saveAfterWarning"/>
     </AppLayout>
 </template>
 <script setup>
     import AppLayout from "./../Layout/App.vue";
-    import { ref } from 'vue';
+    import { computed, ref } from 'vue';
     import { Link, useForm } from "@inertiajs/vue3";
+    import AlertModal from '@/Components/AlertModal.vue';
     import FormInput from '@/Components/FormInput.vue';
     import FormSelect from '@/Components/FormSelect.vue';
     import FormToggleSwitch from '@/Components/FormToggleSwitch.vue';
+    import { channelsInUseBeingClosed, planChannelValues } from '@/Composables/planChannels.js';
     import { useTrans } from '@/Composables/useTrans';
 
 const trans = useTrans();
 
-    const props = defineProps(['title', 'plan', 'addons', 'enable_ai_billing']);
+    const props = defineProps(['title', 'plan', 'addons', 'channels', 'enable_ai_billing']);
 
     const getDetail = (value, key) => {
         if(value){
@@ -235,6 +259,7 @@ const trans = useTrans();
         ai_audio_response_limit: getDetail(props.plan?.metadata, 'ai_audio_response_limit') ?? '-1',
         receive_messages_after_expiration: getDetail(props.plan?.metadata, 'receive_messages_after_expiration') == 1 || getDetail(props.plan?.metadata, 'receive_messages_after_expiration') == null ? true : false,
         addons: getAddons(props.plan?.metadata, 'addons'),
+        channels: planChannelValues(props.channels),
         contact_categories_enabled: getDetail(props.plan?.metadata, 'contact_categories_enabled') == 1 || getDetail(props.plan?.metadata, 'contact_categories_enabled') === true,
         ice_breakers: getDetail(props.plan?.metadata, 'ice_breakers') == 1 || getDetail(props.plan?.metadata, 'ice_breakers') === true,
         shortcuts: getDetail(props.plan?.metadata, 'shortcuts') == 1 || getDetail(props.plan?.metadata, 'shortcuts') === true,
@@ -253,7 +278,31 @@ const trans = useTrans();
         { value: 'yearly', label: trans('Yearly') }
     ]);
 
-    const submitForm = async () => {
+    // قناة تستخدمها منشآت على الباقة وتُقفل الآن: نقول العدد قبل الحفظ.
+    const showChannelsWarning = ref(false);
+    const channelsWarning = computed(() => {
+        const inUse = channelsInUseBeingClosed(props.channels, form.channels)
+            .map((row) => trans('{channel} ({count})', { channel: row.label, count: row.connected }))
+            .join(' · ');
+
+        return trans('Organizations on this plan use these channels: {channels}. If you save, they can no longer send on them. Customer messages keep arriving.', { channels: inUse });
+    });
+
+    const saveAfterWarning = () => {
+        showChannelsWarning.value = false;
+        save();
+    };
+
+    const submitForm = () => {
+        if (channelsInUseBeingClosed(props.channels, form.channels).length > 0) {
+            showChannelsWarning.value = true;
+            return;
+        }
+
+        save();
+    };
+
+    const save = () => {
         const url = props.plan ? window.location.pathname : '/admin/plans';
 
         form[props.plan ? 'put' : 'post'](url, {

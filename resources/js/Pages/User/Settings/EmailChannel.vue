@@ -10,11 +10,14 @@ import { Link, router, useForm } from '@inertiajs/vue3'
 import SettingLayout from './Layout.vue'
 import ChannelIcon from '@/Components/ChannelIcon.vue'
 import AlertModal from '@/Components/AlertModal.vue'
+import ChannelNotInPlan from '@/Components/ChannelNotInPlan.vue'
 
 const props = defineProps({
     account: { type: Object, default: null },
     smtp: { type: Object, default: null },
     ports: { type: Array, default: () => [465, 587, 2525] },
+    // false: البريد خارج الباقة، فلا حفظ هنا ويبقى الفصل.
+    available: { type: Boolean, default: true },
     modules: { type: Array, default: () => [] },
 })
 
@@ -57,6 +60,7 @@ const sendTest = () => {
 }
 
 const disconnect = () => {
+    showDisconnect.value = false
     if (!props.account) return
 
     router.delete(`/settings/channels/${props.account.uuid}`, { preserveScroll: true })
@@ -88,15 +92,18 @@ const disconnect = () => {
                                 {{ connected ? $t('Connected') : $t('Needs attention') }}
                             </span>
                         </div>
-                        <div v-if="account?.needs_reauthorization || (account && !connected)"
+                        <div v-if="available && (account?.needs_reauthorization || (account && !connected))"
                              class="mt-3 text-xs bg-amber-50 text-amber-800 border border-amber-200 rounded-md px-3 py-2">
                             {{ $t('The mail server stopped accepting the login. Enter the password again below.') }}
                             <div v-if="account.last_error" class="mt-1 opacity-75">{{ account.last_error }}</div>
                         </div>
                     </section>
 
+                    <ChannelNotInPlan v-if="!available" :connected="Boolean(account)"
+                        :connectedText="$t('Email campaigns are stopped. You can send them again after you upgrade.')" />
+
                     <!-- خادم البريد -->
-                    <form @submit.prevent="save" class="bg-white border border-slate-200 rounded-lg p-4 text-sm space-y-4">
+                    <form v-if="available" @submit.prevent="save" class="bg-white border border-slate-200 rounded-lg p-4 text-sm space-y-4">
                         <h4 class="text-[15px]">{{ $t('Mail server (SMTP)') }}</h4>
 
                         <div class="grid grid-cols-1 md:grid-cols-6 gap-4">
@@ -178,8 +185,8 @@ const disconnect = () => {
             </div>
         </div>
 
-        <AlertModal v-model="showDisconnect" :label="$t('Disconnect email')" @confirm="disconnect">
-            {{ $t('Email campaigns stop until you connect again.') }}
-        </AlertModal>
+        <AlertModal v-model="showDisconnect" :label="$t('Disconnect email')"
+            :description="$t('Email campaigns stop until you connect again.')"
+            @confirm="disconnect" />
     </SettingLayout>
 </template>

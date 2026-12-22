@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreSubscriptionPlan extends FormRequest
@@ -31,6 +32,9 @@ class StoreSubscriptionPlan extends FormRequest
             'contacts_limit' => 'required|numeric|gte:-1',
             'canned_replies_limit' => 'required|numeric|gte:-1',
             'status' => 'required',
+            // زر لكل قناة. تاب مفتوح من قبل الميزة لا يرسلها، فتبقى كما حُفظت.
+            'channels' => ['sometimes', 'array:' . implode(',', PlanChannels::all())],
+            'channels.*' => ['boolean'],
         ];
 
         return $rules;

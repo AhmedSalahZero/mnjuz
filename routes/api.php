@@ -39,9 +39,9 @@ Route::middleware([AuthenticateBearerToken::class])->group(function () {
     Route::delete('/contacts/{uuid}', [App\Http\Controllers\ApiController::class, 'destroyContact']);
 	
 	Route::middleware(['ExcludeRouteFromDocs'])->group(function () {
-		Route::post('/send', [App\Http\Controllers\ApiController::class, 'sendMessage'])->middleware('message.limit:bearer');
-    Route::post('/send/template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessage'])->middleware('message.limit:bearer');
-    Route::post('/send/media', [App\Http\Controllers\ApiController::class, 'sendMediaMessage'])->middleware('message.limit:bearer');
+		Route::post('/send', [App\Http\Controllers\ApiController::class, 'sendMessage'])->middleware(['message.limit:bearer', 'channel.plan:bearer']);
+    Route::post('/send/template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessage'])->middleware(['message.limit:bearer', 'channel.plan:bearer']);
+    Route::post('/send/media', [App\Http\Controllers\ApiController::class, 'sendMediaMessage'])->middleware(['message.limit:bearer', 'channel.plan:bearer']);
     Route::post('/campaigns', [App\Http\Controllers\ApiController::class, 'storeCampaign']);
     
 
@@ -112,7 +112,7 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	// Route::get('contacts/{uuid}/remove-from-group', [App\Http\Controllers\ApiController::class, 'removeFromGroup']);
 
 	
-	Route::post('/send-msg', [App\Http\Controllers\ApiController::class, 'sendMsg'])->middleware('message.limit:mobile');
+	Route::post('/send-msg', [App\Http\Controllers\ApiController::class, 'sendMsg'])->middleware(['message.limit:mobile', 'channel.plan:mobile']);
     // نقطة الملفات المستقلّة معطّلة عمداً: /send-msg يقبل الملف والملفات
     // والنصّ معاً، ونقطتان لغرض واحد تتفرّقان عند أول تعديل. المعالج نفسه
     // باقٍ ويُستدعى من sendMsg.
@@ -120,15 +120,15 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
     // الملف الكبير على قطع: الوكيل الأمامي يقطع أي طلب تجاوز ١٢٥ ثانية، فطلبٌ
     // واحد بملفٍ كبير على شبكة جوال يموت دائماً بلا رسالة. نظيرة مسار الويب
     // /chats/upload/chunk، والمنشأة من التوكن لا من الجلسة.
-    Route::post('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'store'])->middleware('message.limit:mobile');
+    Route::post('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'store'])->middleware(['message.limit:mobile', 'channel.plan:mobile']);
     Route::delete('/chats/upload/chunk', [App\Http\Controllers\Api\ChunkedUploadController::class, 'destroy']);
     // «منع ردّين في الوقت نفسه»: التطبيق يحجز المحادثة ما دام الموظف يكتب.
     // انظر MOBILE_CONVERSATION_OWNERSHIP.md.
     Route::post('/chats/{contact}/reply-lock', [App\Http\Controllers\Api\MobileReplyLockController::class, 'store'])->middleware('throttle:120,1,reply-lock');
     Route::delete('/chats/{contact}/reply-lock', [App\Http\Controllers\Api\MobileReplyLockController::class, 'destroy'])->middleware('throttle:120,1,reply-lock');
     Route::get('/list-templates', [App\Http\Controllers\ApiController::class, 'listTemplates']);
-    Route::post('/send-template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessageByUUID'])->middleware('message.limit:mobile');
-	Route::post('/send-auth-template', [App\Http\Controllers\ApiController::class, 'sendAuthTemplate'])->middleware('message.limit:mobile');
+    Route::post('/send-template', [App\Http\Controllers\ApiController::class, 'sendTemplateMessageByUUID'])->middleware(['message.limit:mobile', 'channel.plan:mobile']);
+	Route::post('/send-auth-template', [App\Http\Controllers\ApiController::class, 'sendAuthTemplate'])->middleware(['message.limit:mobile', 'channel.plan:mobile']);
 	// Route::get('/list-chat-contacts', [App\Http\Controllers\ApiController::class, 'listChatContacts']); // removed because it is not used in the mobile app
 	// Route::get('/list-messages-for-contact/{uuid}', [App\Http\Controllers\ApiController::class, 'listChatContactsForContact']);
 	Route::get('/list-messages-from-uuid-to-end', [App\Http\Controllers\ApiController::class, 'listChatMessagesFromUuidToEnd']);
@@ -140,8 +140,8 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	Route::post('assign-ticket',[App\Http\Controllers\ApiController::class, 'assignContactToUserThroughTicket']);
 	Route::post('mark-as-read',[App\Http\Controllers\ApiController::class, 'markAsRead']);
 	
-	Route::post('/request-location', [App\Http\Controllers\ApiController::class, 'requestLocation'])->middleware('message.limit:mobile');
-	Route::post('/send-location', [App\Http\Controllers\ApiController::class, 'sendLocation'])->middleware('message.limit:mobile');
+	Route::post('/request-location', [App\Http\Controllers\ApiController::class, 'requestLocation'])->middleware(['message.limit:mobile', 'channel.plan:mobile']);
+	Route::post('/send-location', [App\Http\Controllers\ApiController::class, 'sendLocation'])->middleware(['message.limit:mobile', 'channel.plan:mobile']);
 	Route::get('/organization-location', [App\Http\Controllers\ApiController::class, 'organizationLocation']);
 	Route::post('/performance/heartbeat', [App\Http\Controllers\ApiController::class, 'performanceHeartbeat']);
 	Route::post('/performance/offline', [App\Http\Controllers\ApiController::class, 'performanceOffline']);
@@ -260,6 +260,7 @@ Route::middleware(['auth:sanctum','has.mobile.app','check.active.organization','
 	// المحادثة المباشرة — الإضافة في الباقة، والمالك والمدير.
 	Route::get('/settings/webchat', [App\Http\Controllers\Api\MobileWebChatController::class, 'show']);
 	Route::post('/settings/webchat', [App\Http\Controllers\Api\MobileWebChatController::class, 'update']);
+	Route::post('/settings/webchat/stop', [App\Http\Controllers\Api\MobileWebChatController::class, 'stop']);
 	Route::post('/settings/webchat/logo', [App\Http\Controllers\Api\MobileWebChatController::class, 'uploadLogo']);
 	Route::delete('/settings/webchat/logo', [App\Http\Controllers\Api\MobileWebChatController::class, 'removeLogo']);
 	Route::post('/settings/webchat/rotate-key', [App\Http\Controllers\Api\MobileWebChatController::class, 'rotateKey']);

@@ -20,6 +20,7 @@ use App\Services\CampaignService;
 use App\Services\Carousel\CarouselDefinition;
 use App\Services\Messaging\CampaignChannels;
 use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionService;
 use App\Services\TemplateDynamicFields;
 use App\Services\TemplateHeaderMedia;
@@ -356,6 +357,10 @@ class MobileCampaignController extends Controller
             return $this->fail(422, __('This campaign cannot be resent.'));
         }
 
+        if (!PlanChannels::allows($organizationId, $campaign->channel)) {
+            return $this->fail(403, PlanChannels::message($campaign->channel), null, PlanChannels::CODE);
+        }
+
         // إعادةٌ أكبر من المتبقّي من رسائل الشهر تُرفض كالإنشاء.
         $refusal = \App\Services\Subscription\CampaignMessageLimit::resendRefusal(
             $campaign,
@@ -594,6 +599,8 @@ class MobileCampaignController extends Controller
                 'channel' => $option['value'],
                 'label' => $option['label'],
                 'connected' => $option['connected'],
+                // القناة في باقة المنشأة. false = تُعرض مقفولة ولا تُختار.
+                'available' => $option['available'],
                 'coming_soon' => $option['coming_soon'],
                 'connect_url' => $option['connect_url'] !== null ? url($option['connect_url']) : null,
                 'rules' => $rules,

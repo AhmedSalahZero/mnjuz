@@ -797,6 +797,16 @@ watch(
 							<div v-if="option.coming_soon" class="text-[11px] mt-1">{{ $t('Coming soon') }}</div>
 							<!-- الحالة والرابط عنصران متجاوران بلا مسافة نصّية: gap وفاصلٌ ظاهر
 							     يمنعان أن يُقرآ كلمةً واحدة («غير متصلربط»). -->
+							<div v-else-if="option.available === false" class="text-[11px] mt-1 flex flex-wrap items-center gap-x-1">
+								<span>{{ $t('Not in your plan') }}</span>
+								<!-- رابط الربط للمدير وحده، وكذلك الترقية. -->
+								<template v-if="option.connect_url">
+									<span aria-hidden="true">·</span>
+									<Link href="/subscription" class="underline" @click.stop>
+										{{ $t('Upgrade plan') }}
+									</Link>
+								</template>
+							</div>
 							<div v-else-if="!option.connected" class="text-[11px] mt-1 flex flex-wrap items-center gap-x-1">
 								<span>{{ $t('Not connected') }}</span>
 								<template v-if="option.connect_url">

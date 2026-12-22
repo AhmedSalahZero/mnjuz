@@ -48,7 +48,7 @@ final class SupportLiveChat
         if (!$account
             || !$account->isActive()
             || !WebChatSettings::for($account)['enabled']
-            || !WebChatWidgetService::moduleEnabled($organizationId)
+            || !WebChatWidgetService::servesWidget($organizationId)
             || !WebChatWidgetService::acceptsInbound($organizationId)
         ) {
             return null;

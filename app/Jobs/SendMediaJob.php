@@ -6,6 +6,8 @@ use App\Helpers\MessagingWindowHelper;
 use App\Models\Contact;
 use App\Models\Organization;
 use App\Models\Setting;
+use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use App\Services\VideoTranscodeService;
 use App\Services\WhatsappService;
 use Illuminate\Bus\Queueable;
@@ -48,6 +50,17 @@ class SendMediaJob implements ShouldQueue
     {
         $tempFullPath = Storage::disk('local')->path($this->tempFilePath);
         if (!is_readable($tempFullPath)) {
+            return;
+        }
+
+        // أقفلت الباقة واتساب والملف في الطابور: إعادة المحاولة لن تفتحها.
+        if (!PlanChannels::allows($this->organizationId, Channel::WHATSAPP)) {
+            Log::info('WhatsApp media send skipped: channel is not in the plan', [
+                'organization_id' => $this->organizationId,
+                'contact_uuid' => $this->uuid,
+            ]);
+            $this->cleanupTempFiles(null);
+
             return;
         }
 

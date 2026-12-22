@@ -1057,3 +1057,7 @@ GET /api/v1/settings/usage
 **عزل المنشأة مضمون في كل نقطة.** بيانات منشأة أخرى لا تظهر ولا تُعدَّل ولو عُرف معرّفها، وتعود 404 لا 403 كي لا يُستدلّ على وجودها.
 
 **لا تفترض وجود `data` في ردود الخطأ** — الغلاف يحمل `statusCode` و`success` و`message` فقط.
+
+## Channel not in the plan (new, 22 December 2026)
+
+`403` with `"code": "channel_not_in_plan"` means the plan of the organization does not include this channel. Show `message` as it arrives and do not retry. See "Channels in the plan" in [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).

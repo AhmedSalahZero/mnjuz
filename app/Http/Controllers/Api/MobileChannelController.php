@@ -10,6 +10,7 @@ use App\Services\Messaging\ChannelAccountConnector;
 use App\Services\Messaging\ChannelManager;
 use App\Services\Messaging\ChannelSettingsCatalog;
 use App\Services\Messaging\ChannelSettingsResult;
+use App\Services\Subscription\PlanChannels;
 use App\Services\WebChat\WebChatWidgetService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -56,6 +57,7 @@ class MobileChannelController extends Controller
     {
         $organizationId = $this->organizationId($request);
         $connected = $this->channels->connectedChannels($organizationId);
+        $closed = PlanChannels::closedFor($organizationId);
 
         return $this->ok([
             'connected' => $connected,
@@ -63,6 +65,8 @@ class MobileChannelController extends Controller
                 'channel' => $channel,
                 'label' => __(Channel::label($channel)),
                 'connected' => in_array($channel, $connected, true),
+                // false: القناة ليست في الباقة. رسائلها تصل، والرد مقفول.
+                'available' => !in_array($channel, $closed, true),
                 'capabilities' => $this->channels->capabilities($channel)->toArray(),
             ], Channel::all()),
         ]);
@@ -81,6 +85,7 @@ class MobileChannelController extends Controller
         return $this->ok([
             'whatsapp' => [
                 'connected' => $whatsapp !== null,
+                'available' => PlanChannels::allows($organizationId, Channel::WHATSAPP),
                 'name' => $whatsapp?->name,
                 'connect_mode' => self::CONNECT_ON_WEB,
                 'connect_url' => url('/settings/whatsapp'),
@@ -147,7 +152,9 @@ class MobileChannelController extends Controller
         );
 
         if ($result->isError()) {
-            return $this->fail(422, $result->message);
+            return $result->code === ChannelSettingsResult::NOT_IN_PLAN
+                ? $this->fail(403, $result->message, null, $result->code)
+                : $this->fail(422, $result->message);
         }
 
         ActivityLogger::log(ActivityLogger::SETTINGS_UPDATED, Channel::label($channel), null, null, [], $organizationId);
@@ -215,6 +222,7 @@ class MobileChannelController extends Controller
             'channel' => $card['channel'],
             'label' => $card['label'],
             'account' => $this->accountView($card['account']),
+            'available' => $card['available'],
             'connect_mode' => $mode,
             // صفحة القناة في لوحة التحكّم — لما يُربط بتفويض، ولمن أراد التفاصيل.
             'connect_url' => url('/settings/channels/' . $card['channel']),

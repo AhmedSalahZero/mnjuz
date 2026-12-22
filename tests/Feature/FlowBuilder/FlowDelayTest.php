@@ -15,6 +15,8 @@ use Modules\FlowBuilder\Models\Flow;
  */
 class FlowDelayTest extends FlowBuilderTestCase
 {
+    use \Tests\Support\ClosesPlanChannels;
+
     private ?ProcessDelayedFlowJob $job = null;
 
     protected function setUp(): void
@@ -110,6 +112,35 @@ class FlowDelayTest extends FlowBuilderTestCase
         $this->assertSame(['هل نذكّرك لاحقاً؟'], $this->sentBodies());
         // والجلسة انتهت: لا يبقى العميل واقفاً على تأخير لن يُستأنف أبداً.
         $this->assertNull($this->flowSession());
+    }
+
+    /** أُقفل واتساب في الباقة أثناء الانتظار: لا رسالة، والجلسة تنتهي. */
+    public function test_the_delayed_step_ends_when_the_plan_closes_the_channel(): void
+    {
+        $this->delayedBranchFlow();
+
+        $this->receive('start');
+        $this->receiveButton('نعم');
+        $this->closeChannels('whatsapp');
+
+        $this->pendingJob()->handle();
+
+        $this->assertSame(['هل نذكّرك لاحقاً؟'], $this->sentBodies());
+        $this->assertNull($this->flowSession());
+    }
+
+    /** قناة أخرى أُقفلت: مسار واتساب يكمل في موعده. */
+    public function test_closing_another_channel_does_not_end_the_wait(): void
+    {
+        $this->delayedBranchFlow();
+
+        $this->receive('start');
+        $this->receiveButton('نعم');
+        $this->closeChannels('telegram');
+
+        $this->pendingJob()->handle();
+
+        $this->assertContains('تذكير بعد الانتظار', $this->sentBodies());
     }
 
     /** مهمة قديمة لا تمسّ جلسةً غادرت التأخير إلى خطوة أخرى، ولو بلغ الحدّ. */

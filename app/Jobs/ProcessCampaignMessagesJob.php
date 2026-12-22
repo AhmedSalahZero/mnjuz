@@ -68,11 +68,23 @@ class ProcessCampaignMessagesJob implements ShouldQueue
 
             // حدّ رسائل الشهر: يُسأل مرّة لكل منشأة في الدورة.
             $limitReached = [];
+            $closedChannels = [];
 
             foreach ($organizationChannels as $organizationChannel) {
                 $organizationId = (int) $organizationChannel->organization_id;
                 $channel = (string) $organizationChannel->channel;
                 $organizationPause = $pauseMinutes[$organizationId] ?? CampaignSendPace::DEFAULT_PAUSE_MINUTES;
+
+                // أقفلت الباقة القناة: ما بقي من حملاتها يفشل الآن بسببه وتكتمل.
+                // قبل حد الرسائل وقبل استثناء البريد منه.
+                $closedChannels[$organizationId] ??= \App\Services\Subscription\PlanChannels::closedFor($organizationId);
+                if (in_array($channel, $closedChannels[$organizationId], true)) {
+                    foreach (\App\Services\Subscription\CampaignPlanChannel::closePending($organizationId, $channel) as $campaignId) {
+                        $campaignsTouched[$campaignId] = true;
+                    }
+
+                    continue;
+                }
 
                 // نفد حدّ رسائل الشهر: ما بقي من حملات القناة يفشل الآن بسببه
                 // (message_limit_reached) وتكتمل، ويُعاد يدوياً حين يتّسع الحدّ.

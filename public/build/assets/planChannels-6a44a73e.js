@@ -1,0 +1,1 @@
+const l=(n=[])=>Object.fromEntries(n.map(e=>[e.channel,!!e.open])),s=(n=[],e={})=>n.filter(a=>a.open&&!e[a.channel]&&a.connected>0),c=(n,e=[])=>!!n&&(e??[]).includes(n.channel||"whatsapp");export{c as a,s as c,l as p};

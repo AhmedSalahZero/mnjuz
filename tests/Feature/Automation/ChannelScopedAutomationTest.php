@@ -6,6 +6,7 @@ use App\Events\NewChatEvent;
 use App\Events\WebChatVisitorEvent;
 use App\Jobs\ProcessAutoReplyJob;
 use App\Jobs\ProcessChannelWebhookJob;
+use App\Models\Addon;
 use App\Models\AutoReply;
 use App\Models\ChannelAccount;
 use App\Models\Chat;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Modules\FlowBuilder\Models\Flow;
 use Tests\Feature\FlowBuilder\FlowBuilderTestCase;
+use Tests\Support\ClosesPlanChannels;
 
 /**
  * لكل قناة أتمتتها: الردّ الآلي والـ flow يعملان على القنوات التي اختارها
@@ -29,6 +31,8 @@ use Tests\Feature\FlowBuilder\FlowBuilderTestCase;
  */
 class ChannelScopedAutomationTest extends FlowBuilderTestCase
 {
+    use ClosesPlanChannels;
+
     private Contact $web;
     private Contact $telegram;
 
@@ -41,6 +45,9 @@ class ChannelScopedAutomationTest extends FlowBuilderTestCase
             'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 77]], 200),
         ]);
         $this->fakeGraph();
+        // المحادثة المباشرة تحتاج أن تكون في الباقة.
+        Addon::where('name', 'Web Chat')->update(['status' => 1, 'is_active' => 1]);
+        $this->openChannels(Channel::WEBCHAT);
 
         $widget = app(WebChatWidgetService::class)->ensureForOrganization($this->organization->id, 'متجر الاختبار');
         $visitor = WebChatVisitor::create([

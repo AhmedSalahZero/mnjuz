@@ -329,10 +329,12 @@ class CampaignController extends BaseController
         }
 
         // إعادةٌ أكبر من المتبقّي من رسائل الشهر تُرفض كالإنشاء.
-        $refusal = \App\Services\Subscription\CampaignMessageLimit::resendRefusal(
-            $campaign,
-            $resendService->resendableLogIds($campaign->id)->count()
-        );
+        // وقناة أقفلتها الباقة تُرفض قبل العد.
+        $refusal = \App\Services\Subscription\CampaignPlanChannel::refusal((int) $campaign->organization_id, $campaign->channel)
+            ?? \App\Services\Subscription\CampaignMessageLimit::resendRefusal(
+                $campaign,
+                $resendService->resendableLogIds($campaign->id)->count()
+            );
 
         if ($refusal !== null) {
             return Redirect::back()->with('status', [
