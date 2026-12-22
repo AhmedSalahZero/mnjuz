@@ -1,5 +1,6 @@
 <?php
 
 return [
-    'api_version' => env('GRAPH_API_VERSION', 'v20.0'), // Default to v20.0
+    // ميتا تحوّل النداء على إصدار منتهٍ إلى أقدم إصدار متاح، فلا رقم إصدار في الكود.
+    'api_version' => env('GRAPH_API_VERSION', 'v26.0'),
 ];

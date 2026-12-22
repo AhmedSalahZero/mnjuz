@@ -4,6 +4,10 @@ namespace App\Services\Messaging;
 
 use App\Models\ChannelAccount;
 use App\Models\Contact;
+use App\Services\Messaging\Contracts\DownloadedMedia;
+use App\Services\Messaging\Support\MediaStorage;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -20,6 +24,9 @@ use Illuminate\Support\Facades\Log;
  */
 class ContactResolver
 {
+    /** لم يصل الاسم (رفض أو عطل عند ميتا)؟ لا نسأل عن نفس العميل قبل هذه المدة. */
+    private const PROFILE_RETRY_SECONDS = 15 * 60;
+
     /**
      * @return array{0: ?Contact, 1: bool}  [جهة الاتصال، هل هي جديدة]
      */
@@ -128,6 +135,112 @@ class ContactResolver
 
         if ($updates) {
             $contact->update($updates);
+        }
+    }
+
+    /**
+     * ميتا لا تضع اسم المرسل في الـ webhook، فنطلبه من Graph لجهة بلا اسم.
+     *
+     * لا تُنادى لصدى رسائلنا: ميتا لا تعطي الاسم قبل أن يكتب العميل.
+     *
+     * إن رفضت ميتا (حظر، أو صلاحية ناقصة) لا نطلب مع كل رسالة: محاولة كل
+     * PROFILE_RETRY_SECONDS. وفي المفتاح updated_at الحساب، فإعادة الربط
+     * بصلاحية جديدة تفتح محاولة فوراً.
+     *
+     * لا ترمي أبداً: الاسم الناقص لا يمنع تسجيل الرسالة.
+     */
+    public function fillProfileFromPlatform(ChannelAccount $account, Contact $contact): void
+    {
+        try {
+            $this->fillProfile($account, $contact);
+        } catch (\Throwable $e) {
+            Log::warning('Contact profile fill failed', [
+                'channel' => $account->channel,
+                'contact_id' => $contact->id,
+                'error' => get_class($e),
+            ]);
+        }
+    }
+
+    private function fillProfile(ChannelAccount $account, Contact $contact): void
+    {
+        if (!in_array($account->channel, [Channel::INSTAGRAM, Channel::MESSENGER], true)
+            || trim((string) $contact->first_name) !== ''
+        ) {
+            return;
+        }
+
+        $key = sprintf(
+            'channel-profile:%d:%d:%s',
+            $account->id,
+            $account->updated_at?->getTimestamp() ?? 0,
+            $contact->channel_identifier
+        );
+
+        if (!Cache::add($key, 1, self::PROFILE_RETRY_SECONDS)) {
+            return;
+        }
+
+        $profile = app(ChannelManager::class)
+            ->driver($account->channel)
+            ->fetchProfile($account, (string) $contact->channel_identifier);
+
+        [$firstName, $lastName] = $this->splitName($profile['name'] ?? null);
+
+        if ($firstName === null) {
+            return;
+        }
+
+        $avatar = empty($contact->avatar) && !empty($profile['avatar'])
+            ? $this->storeAvatar((string) $profile['avatar'], (int) $account->organization_id)
+            : null;
+
+        // بعد آخر نداء خارجي: ما كتبه الموظّف أثناء الانتظار أولى.
+        $contact->refresh();
+
+        if (trim((string) $contact->first_name) !== '') {
+            return;
+        }
+
+        $updates = ['first_name' => $firstName];
+
+        if ($lastName !== null && trim((string) $contact->last_name) === '') {
+            $updates['last_name'] = $lastName;
+        }
+
+        if ($avatar !== null && empty($contact->avatar)) {
+            $updates['avatar'] = $avatar;
+        }
+
+        if (!empty($profile['username'])) {
+            $metadata = json_decode((string) ($contact->getAttributes()['metadata'] ?? ''), true);
+            $metadata = is_array($metadata) ? $metadata : [];
+            $metadata['channel_username'] ??= (string) $profile['username'];
+            $updates['metadata'] = \App\Support\JsonText::encode($metadata);
+        }
+
+        $contact->update($updates);
+    }
+
+    /**
+     * رابط صورة ميتا ينتهي بعد أيام، فنحفظ نسخة. وإن تعذّر التنزيل أو الحفظ
+     * نترك الصورة فارغة ونحفظ الاسم: رابط ميتا كان سيتعطّل لاحقاً.
+     */
+    private function storeAvatar(string $url, int $organizationId): ?string
+    {
+        try {
+            $response = Http::timeout(10)->get($url);
+            $mime = trim(explode(';', (string) $response->header('Content-Type'))[0]);
+
+            if (!$response->successful() || !str_starts_with($mime, 'image/') || $response->body() === '') {
+                return null;
+            }
+
+            return MediaStorage::store(new DownloadedMedia($response->body(), $mime), $organizationId)['path'] ?? null;
+        } catch (\Throwable $e) {
+            Log::warning('Contact picture was not saved', ['error' => get_class($e)]);
+
+            return null;
         }
     }
 

@@ -82,10 +82,12 @@ class InstagramDriver extends MetaDriver
     {
         return [
             'pages_show_list',
-            'instagram_basic',
-            'instagram_manage_messages',
+            // تذكرها ميتا ضمن متطلبات اسم المرسل وصورته: GET /{IGSID}.
+            'pages_read_engagement',
             'pages_manage_metadata',
             'business_management',
+            'instagram_basic',
+            'instagram_manage_messages',
         ];
     }
 

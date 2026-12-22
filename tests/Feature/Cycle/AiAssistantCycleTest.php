@@ -309,8 +309,8 @@ class AiAssistantCycleTest extends CycleTestCase
         $this->assertCount(1, $this->graphRequests, 'لم يُرسَل شيء إلى واتساب.');
         $request = $this->graphRequests[0]['request'];
         $this->assertSame('POST', $request->getMethod());
-        // الإصدار v18.0 ومعرّف الرقم من metadata المنشأة (phone_number_id = 2)
-        $this->assertSame('https://graph.facebook.com/v18.0/2/messages', (string) $request->getUri());
+        // إصدار config/graph.php ومعرّف الرقم من metadata المنشأة (phone_number_id = 2)
+        $this->assertSame('https://graph.facebook.com/v26.0/2/messages', (string) $request->getUri());
         $this->assertSame('Bearer test-token', $request->getHeaderLine('Authorization'));
         $this->assertSame($contact->phone, $this->graphBody()['to']);
         $this->assertSame(self::REPLY, $this->graphBody()['text']['body']);

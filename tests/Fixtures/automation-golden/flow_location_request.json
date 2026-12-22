@@ -2,7 +2,7 @@
     "requests": [
         {
             "method": "POST",
-            "uri": "https://graph.facebook.com/v20.0/2/messages",
+            "uri": "https://graph.facebook.com/v26.0/2/messages",
             "authorization": "Bearer t",
             "body": {
                 "messaging_product": "whatsapp",
@@ -22,7 +22,7 @@
         },
         {
             "method": "POST",
-            "uri": "https://graph.facebook.com/v20.0/2/messages",
+            "uri": "https://graph.facebook.com/v26.0/2/messages",
             "authorization": "Bearer t",
             "body": {
                 "messaging_product": "whatsapp",

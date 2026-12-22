@@ -64,7 +64,7 @@ interface ChannelDriver
 
     /**
      * جلب اسم العميل وصورته حين لا تأتي مع الرسالة (ميتا لا تُرسلها).
-     * تُستدعى مرّة واحدة عند إنشاء جهة الاتصال.
+     * تُستدعى مع رسالة العميل ما دامت جهة الاتصال بلا اسم.
      *
      * @return array{name?: string, username?: string, avatar?: string}|null
      */

@@ -154,7 +154,7 @@ class AIResponseService
 
     private function sendResponse(Contact $contact, string $messageType, array $response, array $aiConfig): bool
     {
-        // واتساب: نفس الخدمة المخبّأة على v18.0 كما كانت. وغيرها: ناقل القنوات.
+        // واتساب: نفس الخدمة المخبّأة كما كانت. وغيرها: ناقل القنوات.
         $whatsappService = AutomationTransport::for($contact, fn () => $this->getWhatsappService($contact->organization_id));
 
         if ($messageType === 'text') {
@@ -452,7 +452,7 @@ EOT;
 
         return new WhatsappService(
             $whatsappConfig['access_token'] ?? null,
-            'v18.0',
+            config('graph.api_version'),
             $whatsappConfig['app_id'] ?? null,
             $whatsappConfig['phone_number_id'] ?? null,
             $whatsappConfig['waba_id'] ?? null,
