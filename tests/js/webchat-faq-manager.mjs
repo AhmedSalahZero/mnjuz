@@ -15,6 +15,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+
+// صورة داخل الاختبار: رابط لا وجود له يُسجّله المتصفح خطأً في الصفحة.
+const IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='
 const chrome = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 
 if (!existsSync(chrome)) {
@@ -144,7 +147,7 @@ try {
     ok((await text()).includes('0 / 30'), 'empty: the count')
 
     // ── القائمة ──
-    await page.evaluate((list) => window.setFaqs(list), [faq(7), faq(9, { is_active: false, image_url: 'https://app.test/media/a.png', answer_ar: null })])
+    await page.evaluate((list) => window.setFaqs(list), [faq(7), faq(9, { is_active: false, image_url: IMAGE, answer_ar: null })])
     await settle()
     let body = await text()
     ok(body.includes('سؤال 7') && body.includes('سؤال 9') && body.includes('2 / 30'), 'list: both questions and the count')
@@ -182,7 +185,7 @@ try {
     await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Edit')[1].click())
     await settle()
     d = await dialog()
-    ok(d && d.text.includes('Edit question') && d.inputs[0] === 'سؤال 9' && d.image === 'https://app.test/media/a.png', `edit: the current values and image, got ${JSON.stringify(d)}`)
+    ok(d && d.text.includes('Edit question') && d.inputs[0] === 'سؤال 9' && d.image === IMAGE, `edit: the current values and image, got ${JSON.stringify(d)}`)
     ok(d && !d.text.includes('Write an answer or add an image.'), 'edit: no leftover error from the last dialog')
     await click('Remove image', '[role="dialog"]')
     await settle()
