@@ -205,7 +205,7 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::post('/chats/update-sort-direction', [App\Http\Controllers\User\ChatController::class, 'updateChatSortDirection']);
                 Route::get('/chats/{contactId}/messages', [App\Http\Controllers\User\ChatController::class, 'loadMoreMessages']);
                 Route::get('/chats/{uuid?}', [App\Http\Controllers\User\ChatController::class, 'index']);
-                Route::post('/chats', [App\Http\Controllers\User\ChatController::class, 'sendMessage'])->middleware('message.limit:web');
+                Route::post('/chats', [App\Http\Controllers\User\ChatController::class, 'sendMessage'])->middleware(['message.limit:web', 'channel.plan:web']);
                 Route::post('/chats/open-by-phone', [App\Http\Controllers\User\ChatController::class, 'openByPhone']);
                 Route::post('/chats/{uuid}/read', [App\Http\Controllers\User\ChatController::class, 'markAsRead']);
                 // «منع ردّين في الوقت نفسه»: الصفحة تحجز المحادثة ما دام الموظف يكتب.
@@ -236,7 +236,7 @@ Route::middleware(['auth:user'])->group(function () {
 
                 // الرفع المجزّأ: كل قطعة طلب قصير، فلا يبلغ أي طلب مهلة
                 // الوكيل الأمامي مهما كبر الملف أو بطؤت الشبكة.
-                Route::post('/chats/upload/chunk', [App\Http\Controllers\User\ChunkedUploadController::class, 'store'])->middleware('message.limit:web');
+                Route::post('/chats/upload/chunk', [App\Http\Controllers\User\ChunkedUploadController::class, 'store'])->middleware(['message.limit:web', 'channel.plan:web']);
                 Route::delete('/chats/upload/chunk', [App\Http\Controllers\User\ChunkedUploadController::class, 'destroy']);
                 Route::get('/shortcuts/available', [App\Http\Controllers\User\ShortcutController::class, 'available']);
                 Route::get('/performance', [App\Http\Controllers\User\AgentPerformanceController::class, 'index']);
@@ -250,10 +250,10 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::delete('/chats/{uuid}', [App\Http\Controllers\User\ChatController::class, 'deleteChats']);
                 // لا GET يُرسل رسالة: طلب GET لا يمرّ على حماية CSRF، فرابطٌ أو صورة
                 // في صفحة أخرى كانت ترسل باسم الموظف. الإرسال عبر POST /chats وحده.
-                Route::post('/chat/{uuid}/send/template', [App\Http\Controllers\User\ChatController::class, 'sendTemplateMessage'])->middleware('message.limit:web');
-				Route::post('/chat/{uuid}/send/auth-template', [App\Http\Controllers\User\ChatController::class, 'sendAuthTemplate'])->middleware('message.limit:web');
-                Route::post('/chat/{uuid}/request-location', [App\Http\Controllers\User\ChatController::class, 'requestLocation'])->middleware('message.limit:web');
-                Route::post('/chat/{uuid}/send-location', [App\Http\Controllers\User\ChatController::class, 'sendLocation'])->middleware('message.limit:web');
+                Route::post('/chat/{uuid}/send/template', [App\Http\Controllers\User\ChatController::class, 'sendTemplateMessage'])->middleware(['message.limit:web', 'channel.plan:web']);
+				Route::post('/chat/{uuid}/send/auth-template', [App\Http\Controllers\User\ChatController::class, 'sendAuthTemplate'])->middleware(['message.limit:web', 'channel.plan:web']);
+                Route::post('/chat/{uuid}/request-location', [App\Http\Controllers\User\ChatController::class, 'requestLocation'])->middleware(['message.limit:web', 'channel.plan:web']);
+                Route::post('/chat/{uuid}/send-location', [App\Http\Controllers\User\ChatController::class, 'sendLocation'])->middleware(['message.limit:web', 'channel.plan:web']);
                 Route::post('/chat/{uuid}/block', [App\Http\Controllers\User\ChatController::class, 'blockContact']);
                 Route::post('/chat/{uuid}/unblock', [App\Http\Controllers\User\ChatController::class, 'unblockContact']);
                 Route::get('/chat/test/{id}', [App\Http\Controllers\User\ChatController::class, 'sendAutoReply']);
@@ -398,6 +398,7 @@ Route::middleware(['auth:user'])->group(function () {
                     // المحادثة المباشرة: الكود الذي يُلصق في الموقع وإعدادات الـ widget.
                     Route::get('/settings/webchat', [App\Http\Controllers\User\WebChatSettingsController::class, 'show']);
                     Route::post('/settings/webchat', [App\Http\Controllers\User\WebChatSettingsController::class, 'update']);
+                    Route::post('/settings/webchat/stop', [App\Http\Controllers\User\WebChatSettingsController::class, 'stop']);
                     Route::post('/settings/webchat/logo', [App\Http\Controllers\User\WebChatSettingsController::class, 'uploadLogo']);
                     Route::delete('/settings/webchat/logo', [App\Http\Controllers\User\WebChatSettingsController::class, 'removeLogo']);
                     Route::post('/settings/webchat/rotate-key', [App\Http\Controllers\User\WebChatSettingsController::class, 'rotateKey']);

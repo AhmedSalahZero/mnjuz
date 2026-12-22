@@ -663,3 +663,7 @@ Messenger وInstagram وTikTok تُربط بتفويض المنصّة (OAuth)، 
 
 **عميل راسلنا من واتساب ومن Telegram: جهة أم اثنتان؟**
 اثنتان، لكلٍّ `contact_uuid` ومحادثة مستقلّة (كما في MOBILE_CHANNELS.md).
+
+## Channel not in the plan (new, 22 December 2026)
+
+`403` with `"code": "channel_not_in_plan"` means the plan of the organization does not include this channel. Show `message` as it arrives and do not retry. See "Channels in the plan" in [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).

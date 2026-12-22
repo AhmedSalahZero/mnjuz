@@ -106,6 +106,8 @@ class Kernel extends HttpKernel
         'ensure.organization' => \App\Http\Middleware\EnsureCurrentOrganization::class,
         // حدّ رسائل الشهر على مسارات الإرسال: message.limit:web|mobile|bearer
         'message.limit' => \App\Http\Middleware\EnsureMonthlyMessageLimit::class,
+        // قناة الجهة في باقة المنشأة، على المسارات نفسها: channel.plan:web|mobile|bearer
+        'channel.plan' => \App\Http\Middleware\EnsureChannelInPlan::class,
 
     ];
 }

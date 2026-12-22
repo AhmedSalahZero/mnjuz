@@ -66,12 +66,13 @@ class WidgetApiTest extends WebChatTestCase
         $this->getJson($this->url('config'))->assertNotFound()->assertExactJson(['error' => 'not_found']);
     }
 
-    public function test_the_widget_is_unavailable_without_the_addon_in_the_plan(): void
+    /** الباقة لا تشمل القناة: النافذة تبقى ظاهرة وتستقبل، ورد الموظف وحده يُقفل. */
+    public function test_the_widget_stays_available_without_the_addon_in_the_plan(): void
     {
         $this->plan->update(['metadata' => json_encode(['addons' => []])]);
         Cache::flush();
 
-        $this->getJson($this->url('config'))->assertNotFound();
+        $this->getJson($this->url('config'))->assertOk();
     }
 
     public function test_a_telegram_account_key_is_not_a_widget(): void

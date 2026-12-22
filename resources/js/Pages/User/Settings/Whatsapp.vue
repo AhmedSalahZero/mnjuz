@@ -1,9 +1,13 @@
 <template>
     <SettingLayout :modules="props.modules">
         <div class="md:h-[90vh]">
+            <!-- بعرض الشاشة: محتوى الصفحة أعرض من شاشة الهاتف. -->
+            <div v-if="!available" class="max-w-[calc(100vw-2rem)] md:max-w-[60em] md:mx-auto mb-4">
+                <ChannelNotInPlan :connected="Boolean(settings?.whatsapp)" />
+            </div>
             <div class="flex justify-center items-center mb-8">
                 <div class="md:w-[60em]">
-                    <div v-if="!settings?.whatsapp" class="bg-white border border-slate-200 rounded-lg py-2 text-sm mb-4">
+                    <div v-if="available && !settings?.whatsapp" class="bg-white border border-slate-200 rounded-lg py-2 text-sm mb-4">
                         <div class="flex items-center px-4 pt-2 pb-4">
                             <div class="w-[70%]">
                                 <h2 class="text-[17px]">{{ $t('Setup Whatsapp Account') }}</h2>
@@ -85,7 +89,7 @@
                                 </span>
                             </div>
                             <div>
-                                <button v-if="settings?.whatsapp && settings?.whatsapp?.is_embedded_signup === 0" type="button" @click="openModal2()" class="bg-primary text-white p-2 rounded-lg text-sm mt-5 flex px-3 w-fit">
+                                <button v-if="available && settings?.whatsapp && settings?.whatsapp?.is_embedded_signup === 0" type="button" @click="openModal2()" class="bg-primary text-white p-2 rounded-lg text-sm mt-5 flex px-3 w-fit">
                                     {{ $t('Update token') }}
                                 </button>
                             </div>
@@ -251,6 +255,7 @@
 <script setup>
     import SettingLayout from "./Layout.vue";
     import { ref } from 'vue';
+    import ChannelNotInPlan from '@/Components/ChannelNotInPlan.vue';
     import EmbeddedSignupBtn from '@/Components/EmbeddedSignupBtn.vue';
     import FormModal from '@/Components/FormModal.vue';
     import FormImageLogo from '@/Components/FormImageLogo.vue';
@@ -263,7 +268,7 @@
 const trans = useTrans();
     import { router, useForm } from "@inertiajs/vue3";
 
-    const props = defineProps(['settings', 'embeddedSignupActive', 'appId', 'configId', 'graphAPIVersion', 'modules']);
+    const props = defineProps(['settings', 'embeddedSignupActive', 'appId', 'configId', 'graphAPIVersion', 'modules', 'available']);
     const statusView = ref(false);
     const config = ref(props.settings.metadata);
     const currentURL = ref(window.location.origin);

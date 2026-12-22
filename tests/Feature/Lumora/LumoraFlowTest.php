@@ -540,6 +540,27 @@ class LumoraFlowTest extends LumoraTestCase
         $this->assertSame('Lumora: the monthly message limit is reached, so the customer did not get the result of their request from the flow. Check the request in Lumora and contact the customer.', ChatTicketLog::latest('id')->value('description'));
     }
 
+    /** أُقفل واتساب في الباقة أثناء الكتابة: لا رسالة لسارة، والسطر يقول السبب الصحيح. */
+    public function test_a_channel_closed_during_the_write_leaves_a_staff_line(): void
+    {
+        Queue::fake();
+        $this->lumoraFlow();
+        $this->upToConfirm();
+        $this->choose('تأكيد');
+        $sent = count($this->sentMessages());
+        \App\Models\Subscription::where('organization_id', $this->organization->id)->first()->plan
+            ->update(['metadata' => json_encode(['addons' => ['Lumora' => true, 'Flow builder' => true], 'message_limit' => -1, 'channels' => ['whatsapp' => false]])]);
+        \Illuminate\Support\Facades\Cache::flush();
+        \App\Support\RequestLookupCache::forget('subscription:');
+
+        $this->pushedJob()->handle();
+
+        $this->assertCount($sent, $this->sentMessages());
+        $this->assertNull($this->flowSession());
+        $this->assertSame('booked', LumoraBookingAttempt::sole()->status);
+        $this->assertSame('Lumora: the channel of this conversation is not in your plan, so the customer did not get the result of their request from the flow. Check the request in Lumora and contact the customer.', ChatTicketLog::latest('id')->value('description'));
+    }
+
     /** الخانات مشغولة لحظة الحجز نفسها (بعد القراءات): يُعاد الحجز ولا تصل سارة «تعذّر». */
     public function test_busy_slots_at_the_booking_itself_retry_the_booking(): void
     {

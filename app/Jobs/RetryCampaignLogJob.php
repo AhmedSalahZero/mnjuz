@@ -56,12 +56,13 @@ class RetryCampaignLogJob implements ShouldQueue, ShouldBeUnique
         $retryService = app(CampaignRetryService::class);
 
         // حدّ رسائل الشهر: يُسأل قبل المعاملة كي لا يجري العدّ والسجلّ مقفل.
-        $limitReached = \App\Services\Subscription\CampaignMessageLimit::blocks(
-            \App\Models\Campaign::find(CampaignLog::whereKey($this->campaignLogId)->value('campaign_id'))
-        );
+        // وقناة الحملة في الباقة معه.
+        $campaign = \App\Models\Campaign::find(CampaignLog::whereKey($this->campaignLogId)->value('campaign_id'));
+        $channelClosed = \App\Services\Subscription\CampaignPlanChannel::blocks($campaign);
+        $limitReached = !$channelClosed && \App\Services\Subscription\CampaignMessageLimit::blocks($campaign);
 
         // Phase 1 (TX): validate state, claim attempt slot, create retry row.
-        $claim = DB::transaction(function () use ($retryService, $limitReached) {
+        $claim = DB::transaction(function () use ($retryService, $limitReached, $channelClosed) {
             $log = CampaignLog::with('campaign', 'contact')
                 ->where('id', $this->campaignLogId)
                 ->lockForUpdate()
@@ -115,6 +116,13 @@ class RetryCampaignLogJob implements ShouldQueue, ShouldBeUnique
             // CampaignLogRetry ولا زيادة في العدّاد، فلا شيء أُرسل.
             if (app(\App\Services\MarketingOptOut::class)->blocksCampaignSend($log->contact, $log->campaign)) {
                 $retryService->closeOptedOutLog($log, ['number' => $attemptNumber, 'is_retry' => true]);
+
+                return ['stop' => true, 'campaign_id' => $log->campaign_id];
+            }
+
+            // أُقفلت القناة قبل موعد الإعادة: يُغلق بسببها ولا يُرسل.
+            if ($channelClosed) {
+                $retryService->closeChannelNotInPlanLog($log, ['number' => $attemptNumber, 'is_retry' => true]);
 
                 return ['stop' => true, 'campaign_id' => $log->campaign_id];
             }

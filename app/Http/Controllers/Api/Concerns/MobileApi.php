@@ -47,7 +47,7 @@ trait MobileApi
         ], 200);
     }
 
-    protected function fail(int $status, string $message, ?array $errors = null): JsonResponse
+    protected function fail(int $status, string $message, ?array $errors = null, ?string $code = null): JsonResponse
     {
         $payload = [
             'statusCode' => $status,
@@ -57,6 +57,11 @@ trait MobileApi
 
         if ($errors !== null) {
             $payload['errors'] = $errors;
+        }
+
+        // سبب ثابت يفرّع عليه التطبيق (channel_not_in_plan مثلاً).
+        if ($code !== null) {
+            $payload['code'] = $code;
         }
 
         return response()->json($payload, $status);

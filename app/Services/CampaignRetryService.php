@@ -95,6 +95,8 @@ class CampaignRetryService
         // فشلٌ حسمه الانسحاب من التسويق أو نفاد حدّ رسائل الشهر لا يُعاد
         // تلقائياً: لو عُدّ «ينتظر إعادة» بقيت الحملة جارية إلى الأبد.
         $failed = \App\Services\Subscription\CampaignMessageLimit::whereNotClosedByLimit($failed);
+        // وكذلك قناة أقفلتها الباقة.
+        $failed = \App\Services\Subscription\CampaignPlanChannel::whereNotClosedByPlan($failed);
 
         return MarketingOptOut::whereNotClosedByOptOut($failed)
             // فشل البريد النهائي (عنوان مرفوض، ملغى الاشتراك…) لا يُعاد، فلا
@@ -242,6 +244,11 @@ class CampaignRetryService
         // أغلقه نفاد حدّ رسائل الشهر: إعادته بعد ساعات تصطدم بالحدّ نفسه. يُعاد
         // يدوياً («إعادة إرسال الفاشل») حين يتّسع الحدّ.
         if (\App\Services\Subscription\CampaignMessageLimit::isLimitFailure($log->getRawOriginal('metadata'))) {
+            return false;
+        }
+
+        // قناة أقفلتها الباقة: إعادته بعد ساعات تجدها مقفولة. يُعاد يدوياً حين تُفتح.
+        if (\App\Services\Subscription\CampaignPlanChannel::isPlanFailure($log->getRawOriginal('metadata'))) {
             return false;
         }
 
@@ -416,18 +423,37 @@ class CampaignRetryService
      */
     public function closeLimitReachedLog(CampaignLog $log, array $attemptInfo): void
     {
+        $this->closeUnsentLog(
+            $log,
+            $attemptInfo,
+            \App\Services\Subscription\CampaignMessageLimit::failureMetadata(),
+            \App\Services\Subscription\CampaignMessageLimit::ATTEMPT_REASON
+        );
+    }
+
+    /**
+     * يُغلق سجلاً بلا إرسال لأن باقة المنشأة أقفلت قناة الحملة.
+     *
+     * @param  array{number: int, is_retry: bool}  $attemptInfo
+     */
+    public function closeChannelNotInPlanLog(CampaignLog $log, array $attemptInfo): void
+    {
+        $this->closeUnsentLog(
+            $log,
+            $attemptInfo,
+            \App\Services\Subscription\CampaignPlanChannel::failureMetadata(),
+            \App\Services\Subscription\CampaignPlanChannel::ATTEMPT_REASON
+        );
+    }
+
+    /** @param  array{number: int, is_retry: bool}  $attemptInfo */
+    private function closeUnsentLog(CampaignLog $log, array $attemptInfo, string $metadata, string $reason): void
+    {
         $log->status = 'failed';
-        $log->metadata = \App\Services\Subscription\CampaignMessageLimit::failureMetadata();
+        $log->metadata = $metadata;
         $log->save();
 
-        $this->recordAttempt(
-            $log,
-            $attemptInfo['number'],
-            'failed',
-            \App\Services\Subscription\CampaignMessageLimit::ATTEMPT_REASON,
-            null,
-            $attemptInfo['is_retry']
-        );
+        $this->recordAttempt($log, $attemptInfo['number'], 'failed', $reason, null, $attemptInfo['is_retry']);
     }
 
     public function extractFailureReason($responseObject): string
@@ -457,6 +483,11 @@ class CampaignRetryService
         // صفّ البريد قد يكون جهة واتساب أو تيليجرام: فشل SMTP لا يقول شيئاً
         // عن قنواته، ونقله يُخرجه من مجموعاته الأخرى.
         if ($log->campaign->channel === \App\Services\Messaging\Channel::EMAIL) {
+            return;
+        }
+
+        // الباقة أقفلت القناة: لا عيب في رقم العميل، ونقله يُخرجه من مجموعاته.
+        if (\App\Services\Subscription\CampaignPlanChannel::isPlanFailure($log->getRawOriginal('metadata'))) {
             return;
         }
 

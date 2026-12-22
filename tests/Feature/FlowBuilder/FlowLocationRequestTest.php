@@ -3,6 +3,7 @@
 namespace Tests\Feature\FlowBuilder;
 
 use App\Events\NewChatEvent;
+use App\Models\Addon;
 use App\Models\Chat;
 use App\Models\Contact;
 use App\Services\Messaging\Channel;
@@ -10,6 +11,7 @@ use App\Services\WebChat\WebChatWidgetService;
 use App\Models\WebChatVisitor;
 use Illuminate\Support\Facades\Event;
 use Modules\FlowBuilder\Validators\FlowValidator;
+use Tests\Support\ClosesPlanChannels;
 
 /**
  * خطوة «طلب الموقع» في منشئ المسارات.
@@ -23,6 +25,8 @@ use Modules\FlowBuilder\Validators\FlowValidator;
  */
 class FlowLocationRequestTest extends FlowBuilderTestCase
 {
+    use ClosesPlanChannels;
+
     private function locationNode(string $id, string $body): array
     {
         return [
@@ -194,6 +198,10 @@ class FlowLocationRequestTest extends FlowBuilderTestCase
 
     public function test_on_the_web_chat_the_request_goes_as_text_and_any_reply_moves_on(): void
     {
+        // المحادثة المباشرة تحتاج أن تكون في الباقة.
+        Addon::where('name', 'Web Chat')->update(['status' => 1, 'is_active' => 1]);
+        $this->openChannels(Channel::WEBCHAT);
+
         Event::fake([NewChatEvent::class, \App\Events\WebChatVisitorEvent::class]);
         $widget = app(WebChatWidgetService::class)->ensureForOrganization($this->organization->id, 'متجر الاختبار');
         $visitor = WebChatVisitor::create([

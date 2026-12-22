@@ -35,6 +35,7 @@ export const WHATSAPP_ERROR_EXPLANATIONS = {
 export const CAMPAIGN_SKIP_EXPLANATIONS = {
     marketing_opted_out: 'The contact opted out of marketing, so this campaign was not sent to them.',
     message_limit_reached: 'This month\'s message limit was reached before this message was sent. Resend the failed messages after the limit resets or after upgrading the plan.',
+    channel_not_in_plan: 'The channel of this campaign is not available in your plan, so this message was not sent. Upgrade your plan, then resend the failed messages.',
 }
 
 /** هل الكود معروف لدينا بشرحٍ عربي؟ */

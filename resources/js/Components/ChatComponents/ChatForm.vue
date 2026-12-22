@@ -7,6 +7,7 @@ import Chat24HourComposeBanner from '@/Components/ChatComponents/Chat24HourCompo
 import ChatOwnershipComposeBanner from '@/Components/ChatComponents/ChatOwnershipComposeBanner.vue'
 import ChatAttachMenu from '@/Components/ChatComponents/ChatAttachMenu.vue'
 import UploadProgressIndicator from '@/Components/ChatComponents/UploadProgressIndicator.vue'
+import { contactChannelClosed } from '@/Composables/planChannels'
 import { CHUNK_BYTES } from '@/Composables/chunkedUpload'
 import { initUploadQueue } from '@/Composables/uploadQueue'
 import ShortcutsDropdown from '@/Components/ChatComponents/ShortcutsDropdown.vue'
@@ -40,7 +41,15 @@ const recorder = ref(null)
 // composerLock: المحادثة مع زميل («أول من يرد يستلم المحادثة») — conversationOwnership.js.
 // takingOver: «إسناد إليّ» قيد الإرسال.
 // replyLockEnabled / replyLockPingSeconds: «منع ردّين في الوقت نفسه» من reply_state.
-const props = defineProps(['contact', 'chatLimitReached', 'simpleForm', 'alwaysWideComposer', 'composerLock', 'takingOver', 'replyLockEnabled', 'replyLockPingSeconds'])
+const props = defineProps(['contact', 'chatLimitReached', 'closedChannels', 'simpleForm', 'alwaysWideComposer', 'composerLock', 'takingOver', 'replyLockEnabled', 'replyLockPingSeconds'])
+
+// قناة هذه المحادثة خارج الباقة: لافتة مكان صندوق الكتابة، والوارد يستمر.
+const channelClosed = computed(() => contactChannelClosed(props.contact, props.closedChannels))
+
+// على الهاتف الصفحة أطول من الشاشة بارتفاع الشريط العلوي. صندوق الكتابة
+// ينزل إليه التركيز، واللافتة لا تأخذ تركيزاً فننزل إليها.
+const closedNotice = ref(null)
+watch(closedNotice, (element) => element?.scrollIntoView({ block: 'nearest' }), { flush: 'post' })
 
 /**
  * رفض الخادم (409): المحادثة مع زميل، أو زميل يكتب فيها الآن. الصفحة تقفل
@@ -1103,9 +1112,16 @@ onBeforeUnmount(() => {
 			</div>
 		</div>
 	</div>
+	<div v-else-if="channelClosed" ref="closedNotice" class="scroll-mb-4 flex justify-center items-center w-full px-6 md:px-4">
+		<div class="bg-orange-100 rounded-lg p-2 mb-2 px-4 text-sm" data-testid="channel-closed">
+			<div>{{ $t('This channel is not available in your plan') }}</div>
+			<div>{{ $t('Customer messages keep arriving, and you can reply again after you upgrade.') }}</div>
+		</div>
+	</div>
 	<form v-if="
 		!wideComposer &&
 		!props.chatLimitReached &&
+		!channelClosed &&
 		!props.contact.is_blocked
 	" @submit.prevent="sendMessage()" class="relative flex w-full flex-col px-2 md:px-10">
 		<ShortcutsDropdown v-if="shortcutsOpen" :items="filteredShortcuts" :activeIndex="activeShortcutIndex"
@@ -1292,6 +1308,7 @@ onBeforeUnmount(() => {
 	<form v-if="
 		wideComposer &&
 		!props.chatLimitReached &&
+		!channelClosed &&
 		!props.contact.is_blocked
 	" @submit.prevent="sendMessage()" class="relative flex items-center px-2 md:px-10 space-x-2">
 		<ShortcutsDropdown v-if="shortcutsOpen" :items="filteredShortcuts" :activeIndex="activeShortcutIndex"

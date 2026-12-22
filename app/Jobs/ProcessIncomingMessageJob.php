@@ -11,6 +11,8 @@ use App\Services\LocationRequest\ContactSharedLocation;
 use App\Services\LocationRequest\TemplateLocationButton;
 use App\Services\WhatsappService;
 use App\Services\PhoneService;
+use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionService;
 use App\Services\ContactPlaceholderService;
 use App\Services\WorkingHoursService;
@@ -95,12 +97,14 @@ class ProcessIncomingMessageJob implements ShouldQueue
 
               
 
-                $isMessageLimitReached = SubscriptionService::isSubscriptionFeatureLimitReached($this->organizationId, 'message_limit');
+                // لا يخرج رد آلي: بلغ حد الشهر، أو أقفلت الباقة واتساب.
+                $repliesStopped = SubscriptionService::isSubscriptionFeatureLimitReached($this->organizationId, 'message_limit')
+                    || !PlanChannels::allows((int) $this->organizationId, Channel::WHATSAPP);
                 // ضغطة زر قاعدة لامورا، أو رد في المسار الذي بدأه: العميل يرد
                 // على رسالة التاجر، فلا «نحن خارج ساعات العمل» والمسار يكمل.
                 $lumoraTap = $this->lumoraButtonTap();
                 $lumoraFlowGoesOn = $lumoraTap === null && \App\Services\Lumora\LumoraTemplateButton::continuesAfterHours((int) $contact->id);
-                if (!$isMessageLimitReached && $lumoraTap === null && !$lumoraFlowGoesOn) {
+                if (!$repliesStopped && $lumoraTap === null && !$lumoraFlowGoesOn) {
                     $this->maybeSendWorkingHoursAwayNotice($chat, $contact);
                 }
 
@@ -108,7 +112,7 @@ class ProcessIncomingMessageJob implements ShouldQueue
                 // الضغطة إلى الردود الآلية — الـ payload رمزٌ داخلي لا كلام عميل.
                 $locationTemplateUuid = $this->locationRequestTapTemplateUuid();
                 if ($locationTemplateUuid !== null) {
-                    if (!$isMessageLimitReached) {
+                    if (!$repliesStopped) {
                         // تعثّرُه لا يُفشل الوظيفة: إعادتها تجد المحادثة محفوظة
                         // فتنصرف، ويضيع بثّ الرسالة للواجهة.
                         try {
@@ -124,11 +128,11 @@ class ProcessIncomingMessageJob implements ShouldQueue
                 } elseif ($lumoraTap !== null) {
                     // زر قالب من قاعدة لامورا: يبدأ مسار الزر، ولا تصل الضغطة
                     // إلى الردود الآلية. خارج ساعات العمل أيضاً، كزر الموقع.
-                    if (!$isMessageLimitReached) {
+                    if (!$repliesStopped) {
                         \App\Jobs\StartLumoraButtonFlow::dispatch((int) $chat->id, $lumoraTap[0], $lumoraTap[1])->onQueue('autoreplies');
                     }
                 } elseif (
-                    !$isMessageLimitReached
+                    !$repliesStopped
                     && $this->shouldCheckAutoReply()
                     && ($lumoraFlowGoesOn || !WorkingHoursService::isOutsideConfiguredHours($this->organizationId))
                 ) {

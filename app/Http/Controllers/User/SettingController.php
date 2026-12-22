@@ -14,7 +14,10 @@ use App\Models\Team;
 use App\Models\Template;
 use App\Services\Chat\AgentsBusyNotice;
 use App\Services\ContactFieldService;
+use App\Services\Messaging\Channel;
+use App\Services\Messaging\ChannelSettingsResult;
 use App\Services\OrganizationContextService;
+use App\Services\Subscription\PlanChannels;
 use App\Services\UserAccountDeletionService;
 use App\Services\WhatsappService;
 use DB;
@@ -178,13 +181,26 @@ class SettingController extends BaseController
             'settings' => Organization::where('id', session()->get('current_organization'))->first(),
             'modules' => Addon::get(),
             'title' => __('Settings'),
+            // false: الباقة لا تشمل واتساب، فالصفحة تعرض الترقية والفصل بدل الربط.
+            'available' => PlanChannels::allows((int) session()->get('current_organization'), Channel::WHATSAPP),
         ];
 
         return Inertia::render('User/Settings/Whatsapp', $data);
     }
 
+    /** الباقة لا تشمل واتساب: لا ربط ولا توكن جديد. تحديث بيانات المربوط يبقى. */
+    private function abortIfWhatsappNotInPlan()
+    {
+        $refusal = ChannelSettingsResult::planRefusal((int) session()->get('current_organization'), Channel::WHATSAPP);
+
+        return $refusal ? back()->with('status', $refusal->toFlash()) : null;
+    }
+
     public function storeWhatsappSettings(StoreWhatsappSettings $request) {
-	
+        if ($response = $this->abortIfWhatsappNotInPlan()) {
+            return $response;
+        }
+
         $embeddedSignupActive = Setting::where('key', 'is_embedded_signup_active')->value('value');
         $setWebhookUrl = $embeddedSignupActive == 1 ? true : false;
 
@@ -205,7 +221,11 @@ class SettingController extends BaseController
         if ($response = $this->abortIfDemo()) {
             return $response;
         }
-        
+
+        if ($response = $this->abortIfWhatsappNotInPlan()) {
+            return $response;
+        }
+
         $organizationId = session()->get('current_organization');
         $config = Organization::findOrFail($organizationId)->metadata;
         $config = $config ? json_decode($config, true) : [];

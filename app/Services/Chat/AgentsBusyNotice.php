@@ -189,7 +189,7 @@ class AgentsBusyNotice
             return;
         }
 
-        $contact = Contact::where('id', $contactId)->where('organization_id', $organizationId)->first(['id', 'uuid', 'channel']);
+        $contact = Contact::where('id', $contactId)->where('organization_id', $organizationId)->first(['id', 'uuid', 'channel', 'organization_id']);
 
         if (!$contact || !AutomationChannels::allows($contact)) {
             return;

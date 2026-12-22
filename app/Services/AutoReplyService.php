@@ -18,6 +18,7 @@ use App\Services\WhatsappService;
 use App\Services\Messaging\AutomationChannels;
 use App\Services\Messaging\AutomationTransport;
 use App\Services\Messaging\Contracts\AutomationSender;
+use App\Services\Subscription\PlanChannels;
 use DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
@@ -130,6 +131,11 @@ class AutoReplyService
         // واتساب دائماً، وغيرها بحسب config/messaging.php. قبل أي شيء: لا
         // flow يبدأ، ولا مساعد ذكي يدفع لـ OpenAI ثمن ردٍّ لن يصل.
         if (!AutomationChannels::allowsChannel($chat->channel ?? null)) {
+            return;
+        }
+
+        // قناة أقفلتها الباقة، ولو كان الرد في الطابور قبل القفل.
+        if (!PlanChannels::allows((int) $chat->organization_id, $chat->channel ?? null)) {
             return;
         }
 

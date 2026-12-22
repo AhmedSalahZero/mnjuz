@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ChannelAccount;
 use App\Models\WebChatFaq;
 use App\Services\ActivityLogger;
+use App\Services\Subscription\PlanChannels;
 use App\Services\WebChat\WebChatFaqEditor;
 use App\Services\WebChat\WebChatFaqs;
 use App\Services\WebChat\WebChatQuestions;
@@ -68,6 +69,22 @@ class MobileWebChatController extends Controller
         $this->logChange($request);
 
         return $this->ok($this->view($account->refresh()), __('Settings updated successfully'));
+    }
+
+    /** إيقاف النافذة على الموقع. يعمل والقناة خارج الباقة، للمالك والمدير وحدهما. */
+    public function stop(Request $request): JsonResponse
+    {
+        if (!$this->isPrivileged($request)) {
+            return $this->forbidden();
+        }
+
+        if ($this->widgets->stop($this->organizationId($request)) === null) {
+            return $this->fail(404, __('You have no chat window to turn off.'));
+        }
+
+        $this->logChange($request);
+
+        return $this->ok(['enabled' => false], __('The chat window was turned off on your website.'));
     }
 
     public function uploadLogo(Request $request): JsonResponse
@@ -211,7 +228,7 @@ class MobileWebChatController extends Controller
         }
 
         if (!WebChatWidgetService::moduleEnabled($this->organizationId($request))) {
-            return $this->fail(403, __('This feature is not available in your plan.'));
+            return $this->fail(403, __('This feature is not available in your plan.'), null, PlanChannels::CODE);
         }
 
         return null;

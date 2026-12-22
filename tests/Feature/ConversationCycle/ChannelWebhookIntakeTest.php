@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\ClosesPlanChannels;
 
 /**
  * مدخل webhooks القنوات غير واتساب عبر HTTP، من التوقيع إلى صندوق الوارد.
@@ -21,6 +22,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 class ChannelWebhookIntakeTest extends ConversationCycleTestCase
 {
+    use ClosesPlanChannels;
+
     private const META_SECRET = 'meta-app-secret';
     private const TIKTOK_SECRET = 'tiktok-app-secret';
 
@@ -151,6 +154,22 @@ class ChannelWebhookIntakeTest extends ConversationCycleTestCase
         ])->assertJson(['status' => 'inactive']);
 
         $this->assertSame(0, Chat::where('organization_id', $this->organization->id)->count());
+    }
+
+    /** أقفلت الباقة القناة، والتاجر فصلها بالزر: رسائلها لا تُحفظ ولا تُحسب بعدها. */
+    #[DataProvider('socialChannels')]
+    public function test_disconnecting_a_channel_closed_by_the_plan_stops_its_messages(string $channel): void
+    {
+        $this->closeChannels($channel);
+        $this->deliver($channel, $this->textPayload($channel, 'قبل الفصل'))->assertOk();
+        $this->assertSame(1, Chat::where('organization_id', $this->organization->id)->count());
+
+        $account = ChannelAccount::where('channel', $channel)->sole();
+        $this->asOwner()->delete('/settings/channels/' . $account->uuid)->assertSessionHas('status.type', 'success');
+        $this->deliver($channel, $this->textPayload($channel, 'بعد الفصل'));
+
+        // العدّ من صفوف المحادثات نفسها (PlanUsage): لا صفّ جديد = لا رسالة تُحسب.
+        $this->assertSame(1, Chat::where('organization_id', $this->organization->id)->count());
     }
 
     public function test_web_chat_and_whatsapp_have_no_place_on_the_channel_endpoint(): void

@@ -3,6 +3,7 @@
 namespace App\Services\Messaging;
 
 use App\Models\Contact;
+use App\Services\Subscription\PlanChannels;
 
 /**
  * القنوات التي تعمل عليها الأتمتة (الردود الآلية، والـ flows، والمساعد الذكي).
@@ -25,9 +26,11 @@ final class AutomationChannels
      */
     public const LEGACY = [Channel::WHATSAPP, Channel::WEBCHAT];
 
+    /** قناة الجهة عليها أتمتة، وباقة المنشأة تشملها (PlanChannels). */
     public static function allows(?Contact $contact): bool
     {
-        return self::allowsChannel($contact?->channel);
+        return self::allowsChannel($contact?->channel)
+            && ($contact === null || PlanChannels::allowsContact($contact));
     }
 
     public static function allowsChannel(?string $channel): bool

@@ -3,6 +3,7 @@
 namespace App\Services\Messaging;
 
 use App\Models\ChannelAccount;
+use App\Services\Subscription\PlanChannels;
 
 /**
  * نتيجة عمليّة على إعدادات قناة (ربط، فصل، حفظ، اختبار).
@@ -35,6 +36,9 @@ final class ChannelSettingsResult
     public const NOT_CONNECTED = 'not_connected';
     public const SMTP_FAILED = 'smtp_failed';
 
+    /** باقة المنشأة لا تشمل القناة: لا ربط. */
+    public const NOT_IN_PLAN = PlanChannels::CODE;
+
     private function __construct(
         public readonly string $type,
         public readonly string $message,
@@ -56,6 +60,14 @@ final class ChannelSettingsResult
     public static function error(string $message, string $code): self
     {
         return new self(self::ERROR, $message, $code);
+    }
+
+    /** رفض ربط قناة أقفلتها الباقة، أو null. */
+    public static function planRefusal(int $organizationId, string $channel): ?self
+    {
+        return PlanChannels::allows($organizationId, $channel)
+            ? null
+            : self::error(PlanChannels::message($channel), self::NOT_IN_PLAN);
     }
 
     public function isError(): bool

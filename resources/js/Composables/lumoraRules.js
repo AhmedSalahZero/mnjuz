@@ -18,6 +18,7 @@ export const runReasons = {
     not_connected: 'Lumora needs a new connection.',
     lumora_plan: 'The Lumora plan does not include the API.',
     whatsapp_not_connected: 'WhatsApp is not connected.',
+    channel_not_in_plan: 'WhatsApp is not available in your plan.',
     message_limit: 'The monthly message limit was reached.',
     template_unavailable: 'The template is no longer available.',
     no_phone: 'The booking has no phone number.',

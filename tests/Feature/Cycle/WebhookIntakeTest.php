@@ -73,15 +73,15 @@ class WebhookIntakeTest extends CycleTestCase
         Bus::assertNothingDispatched();
     }
 
-    /** منشأة بلا ربط واتساب لا تُعالَج حمولتها. */
-    public function test_an_organization_without_metadata_is_forbidden(): void
+    /** منشأة بلا ربط واتساب: نقول لـ Meta إن الطلب وصل فلا تعيده، ولا تُعالَج حمولته. */
+    public function test_an_organization_without_metadata_is_acknowledged_and_ignored(): void
     {
         Bus::fake();
         Organization::where('id', $this->organization->id)->update(['metadata' => null]);
 
         $this->postJson($this->webhookUrl(), $this->payload('messages', [
             'messages' => [$this->textMessage()],
-        ]))->assertStatus(403);
+        ]))->assertOk();
 
         Bus::assertNothingDispatched();
     }

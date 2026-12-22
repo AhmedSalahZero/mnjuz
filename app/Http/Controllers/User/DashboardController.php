@@ -13,6 +13,8 @@ use App\Models\Organization;
 use App\Models\Setting;
 use App\Models\Subscription;
 use App\Models\Template;
+use App\Services\Messaging\Channel;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionService;
 use App\Services\WhatsappService;
 use Carbon\Carbon;
@@ -60,6 +62,7 @@ class DashboardController extends BaseController
             ->limit(5)
             ->get();
         $data['setupWhatsapp'] = isset($config['whatsapp']) ? false : true;;
+        $data['whatsappAvailable'] = PlanChannels::allows((int) $organizationId, Channel::WHATSAPP);
         $data['period'] = $this->period();
         $data['inbound'] = $this->getChatCounts('inbound');
         $data['outbound'] = $this->getChatCounts('outbound');

@@ -76,6 +76,10 @@ class EmailChannelSettings
      */
     public function save(int $organizationId, array $validated, ?int $userId): ChannelSettingsResult
     {
+        if ($refusal = ChannelSettingsResult::planRefusal($organizationId, Channel::EMAIL)) {
+            return $refusal;
+        }
+
         $existing = $this->account($organizationId);
 
         $smtp = [
@@ -131,6 +135,10 @@ class EmailChannelSettings
     /** رسالة تجربة إلى بريد المستخدم نفسه — تكشف ما لا يكشفه تسجيل الدخول (رفض المرسِل). */
     public function sendTest(int $organizationId, string $to): ChannelSettingsResult
     {
+        if ($refusal = ChannelSettingsResult::planRefusal($organizationId, Channel::EMAIL)) {
+            return $refusal;
+        }
+
         $account = $this->account($organizationId);
 
         if (!$account || !$account->isActive()) {

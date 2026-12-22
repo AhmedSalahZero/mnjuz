@@ -28,7 +28,7 @@ class EnsureMonthlyMessageLimit
 {
     public function handle(Request $request, Closure $next, string $mode = 'web'): Response
     {
-        $organizationId = $this->organizationId($request, $mode);
+        $organizationId = self::organizationId($request, $mode);
 
         if ($organizationId <= 0
             || !SubscriptionService::isSubscriptionActive((string) $organizationId)
@@ -67,7 +67,7 @@ class EnsureMonthlyMessageLimit
             : __("You have reached this month's message limit. Upgrade your plan to keep sending.");
     }
 
-    private function organizationId(Request $request, string $mode): int
+    public static function organizationId(Request $request, string $mode): int
     {
         return match ($mode) {
             'mobile' => (int) ($request->user()?->current_mobile_organization_id ?? 0),

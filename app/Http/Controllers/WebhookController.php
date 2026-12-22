@@ -78,12 +78,6 @@ class WebhookController extends BaseController
         if ($request->isMethod('get')) {
             return $this->handleGetRequest($request, $organization);
         } elseif ($request->isMethod('post')) {
-            $metadata = json_decode($organization->metadata);
-
-            if (empty($metadata)) {
-                return $this->forbiddenResponse();
-            }
-
             /*$appSecret = $metadata->whatsapp->app_secret;
             $headerSignature = $request->header('X-Hub-Signature-256');
             $payload = $request->getContent();
@@ -148,6 +142,20 @@ class WebhookController extends BaseController
 			 return Response::json(['status' => 'success'], 200);
 		}
 		
+        // التاجر فصل واتساب، وMeta ما زالت ترسل: نرد 200 ولا نحفظ شيئاً. لا 403:
+        // Meta تعيد المحاولة ثم توقف الـ webhook. حالات تسليم ما خرج قبل الفصل
+        // وحدها تُسجَّل. الفحص على التوكن لا على مفتاح whatsapp: تحديث جودة
+        // الرقم (ProcessAccountUpdateJob) يكتب المفتاح بعد الفصل.
+        if (empty(json_decode((string) $organization->metadata, true)['whatsapp']['access_token'])) {
+            $statuses = $res['field'] === 'messages' ? ($res['value']['statuses'] ?? null) : null;
+
+            if ($statuses) {
+                ProcessMessageStatusJob::dispatch($statuses, $organization->id)->onQueue('messageStatus');
+            }
+
+            return Response::json(['status' => 'success'], 200);
+        }
+
   	 if($res['field'] === 'messages'){
 
         $messages = $res['value']['messages'] ?? null;

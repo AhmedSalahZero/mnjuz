@@ -35,6 +35,10 @@ class ChannelAccountConnector
      */
     public function connect(int $organizationId, string $channel, array $credentials, ?int $userId): ChannelSettingsResult
     {
+        if ($refusal = ChannelSettingsResult::planRefusal($organizationId, $channel)) {
+            return $refusal;
+        }
+
         $driver = $this->channels->driver($channel);
 
         try {

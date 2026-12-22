@@ -23,6 +23,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionService;
 use Modules\FlowBuilder\Models\Flow;
 use Modules\FlowBuilder\Models\FlowUserData;
@@ -306,11 +307,14 @@ class LumoraFlowWriteJob implements ShouldQueue
         $flows = new FlowExecutionService($this->organizationId);
         // كـ ProcessDelayedFlowJob: حدّ رسائل الشهر يوقف الرسائل الآلية.
         $limitReached = SubscriptionService::hasReachedMonthlyMessageLimit($this->organizationId);
+        // وقناةٌ أقفلتها الباقة أثناء الحجز مثله.
+        $channelClosed = $contact !== null && !PlanChannels::allows($this->organizationId, $contact->channel);
+        $silent = $limitReached || $channelClosed;
 
         if ($waiting) {
             // مسار ما زال منشوراً وله مخرج لهذه النتيجة: يكمل منه. وإلا تنتهي
             // الجلسة، والعميل يعرف النتيجة برسالة قصيرة.
-            if ($continueFlow && !$limitReached && Flow::whereKey($this->flowId)->where('status', 'active')->exists() && $flows->hasLumoraExit($session, $outcome)) {
+            if ($continueFlow && !$silent && Flow::whereKey($this->flowId)->where('status', 'active')->exists() && $flows->hasLumoraExit($session, $outcome)) {
                 Cache::put($this->sendingKey(), true, now()->addDay());
                 $continued = $flows->continueAfterLumora($this->contactId, $session, $outcome, $values);
                 // عاد إلى سؤال فانتهى بـ«تعذّر» غير موصول: الاعتذار من هنا كما في غيره.
@@ -332,8 +336,8 @@ class LumoraFlowWriteJob implements ShouldQueue
         }
 
         // العميل لا تصله النتيجة: الموظف يخبره.
-        if ($limitReached) {
-            LumoraStaffLine::addText($this->organizationId, $this->contactId, 'flow_limit');
+        if ($silent) {
+            LumoraStaffLine::addText($this->organizationId, $this->contactId, $limitReached ? 'flow_limit' : 'flow_channel');
             $this->told();
 
             return;

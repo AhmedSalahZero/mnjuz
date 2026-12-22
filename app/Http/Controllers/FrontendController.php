@@ -12,6 +12,7 @@ use App\Models\Review;
 use App\Models\Setting;
 use App\Models\SubscriptionPlan;
 use App\Services\UpdateService;
+use App\Services\Subscription\PlanChannels;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -24,7 +25,8 @@ class FrontendController extends BaseController
         $frontend_active = $frontend ? $frontend->value : 1;
         
         if($frontend_active){
-            $data['plans'] = SubscriptionPlan::where('status', 'active')->whereNull('deleted_at')->get();
+            $data['plans'] = SubscriptionPlan::where('status', 'active')->whereNull('deleted_at')->get()
+                ->each(fn (SubscriptionPlan $plan) => $plan->setAttribute('channels', PlanChannels::pricing($plan)));
             $data['faqs'] = FaqResource::collection(
                 Faq::where('status', '1')->get()
             );

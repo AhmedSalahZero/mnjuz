@@ -16,6 +16,9 @@ use App\Models\Setting;
 use App\Services\Broadcasting\BroadcastProvider;
 use App\Services\Carousel\CarouselDefinition;
 use App\Services\Carousel\CarouselPayloadBuilder;
+use App\Services\Messaging\Channel;
+use App\Services\Messaging\ChannelOutboundSender;
+use App\Services\Subscription\PlanChannels;
 use App\Models\Template;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
@@ -226,6 +229,17 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
     }
 
 	/**
+	 * أقفلت باقة المنشأة واتساب: لا يخرج شيء ولو كانت الرسالة في الطابور قبل القفل.
+	 * null = مفتوح.
+	 */
+	private function planRefusal(): ?object
+	{
+		return PlanChannels::allows((int) $this->organizationId, Channel::WHATSAPP)
+			? null
+			: ChannelOutboundSender::failure(PlanChannels::message(Channel::WHATSAPP), PlanChannels::CODE);
+	}
+
+	/**
 	 * تنفيذ إرسال الرسالة النصية فعلياً (يُستدعى من الـ job أو مباشرة).
 	 * تفادي تسلسل الـ closure والـ WhatsappService في الـ queue لتقليل استهلاك CPU.
 	 */
@@ -258,6 +272,10 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
 			]);
 
 			return (object) ['success' => false, 'message' => __('This contact has no phone number.')];
+		}
+
+		if ($refusal = $this->planRefusal()) {
+			return $refusal;
 		}
 
 		$messageContent = $this->normalizeOutboundText($messageContent);
@@ -490,6 +508,10 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
 				]);
 
 				return (object) ['success' => false, 'message' => __('This contact has no phone number.')];
+			}
+
+			if ($refusal = $this->planRefusal()) {
+				return $refusal;
 			}
 
         $url = "https://graph.facebook.com/{$this->apiVersion}/{$this->phoneNumberId}/messages";
@@ -1095,6 +1117,10 @@ class WhatsappService implements \App\Services\Messaging\Contracts\AutomationSen
             ]);
 
             return (object) ['success' => false, 'message' => __('This contact has no phone number.')];
+        }
+
+        if ($refusal = $this->planRefusal()) {
+            return $refusal;
         }
 
         $url = "https://graph.facebook.com/{$this->apiVersion}/{$this->phoneNumberId}/messages";

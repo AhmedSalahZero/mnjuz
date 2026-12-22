@@ -244,6 +244,16 @@ class StoreCampaign extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            // قناة أقفلتها الباقة: لا معنى لفحص الجمهور بعدها.
+            $refusal = \App\Services\Subscription\CampaignPlanChannel::refusal($this->organizationId(), $this->campaignChannel());
+
+            if ($refusal !== null) {
+                $validator->errors()->forget('channel');
+                $validator->errors()->add('channel', $refusal);
+
+                return;
+            }
+
             if ($this->targetsLumora()) {
                 $this->validateLumoraAudience($validator);
 

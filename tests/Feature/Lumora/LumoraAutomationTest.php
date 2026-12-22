@@ -258,6 +258,7 @@ class LumoraAutomationTest extends LumoraTestCase
         return [
             'addon off' => [fn (self $t) => $t->planAddons(['Lumora' => false, 'Flow builder' => true]), 'addon_off'],
             'message limit' => [fn (self $t) => \App\Models\Subscription::where('organization_id', $t->organization->id)->first()->plan->update(['metadata' => json_encode(['addons' => ['Lumora' => true, 'Flow builder' => true], 'message_limit' => 0])]), 'message_limit'],
+            'channel closed in the plan' => [fn (self $t) => \App\Models\Subscription::where('organization_id', $t->organization->id)->first()->plan->update(['metadata' => json_encode(['addons' => ['Lumora' => true, 'Flow builder' => true], 'message_limit' => -1, 'channels' => ['whatsapp' => false]])]), 'channel_not_in_plan'],
             'whatsapp' => [fn (self $t) => $t->organization->forceFill(['metadata' => json_encode([])])->save(), 'whatsapp_not_connected'],
             'subscription ended' => [fn (self $t) => \App\Models\Subscription::where('organization_id', $t->organization->id)->update(['valid_until' => now()->subDay()]), 'subscription_ended'],
             'reconnect' => [fn (self $t) => $t->connection->update(['status' => 'reconnect_required']), 'not_connected'],

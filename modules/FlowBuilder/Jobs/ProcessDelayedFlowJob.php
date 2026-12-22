@@ -78,12 +78,14 @@ class ProcessDelayedFlowJob implements ShouldQueue, ShouldBeUniqueUntilProcessin
             // واقفة على هذا التأخير: لا يستأنفها شيء غير هذه المهمة (ولا يتقدّمها
             // مسار إعادة التشغيل)، فيبقى العميل عالقاً بعد تصفير الحدّ. جلسةٌ
             // غادرت التأخير (فرعٌ آخر) ليست لهذه المهمة — كـ continueDelayedFlow.
-            if (\App\Services\SubscriptionService::hasReachedMonthlyMessageLimit((int) $this->organizationId)) {
+            // وقناةٌ أقفلتها الباقة أثناء الانتظار مثله.
+            $limitReached = \App\Services\SubscriptionService::hasReachedMonthlyMessageLimit((int) $this->organizationId);
+            if ($limitReached || !$this->channelInPlan()) {
                 FlowUserData::whereKey($this->flowDataId)
                     ->where('flow_id', $this->flowId)
                     ->where('current_step', (string) $this->currentStep)
                     ->delete();
-                Log::info("Delayed flow ended - monthly message limit reached", [
+                Log::info($limitReached ? 'Delayed flow ended - monthly message limit reached' : 'Delayed flow ended - channel is not in the plan', [
                     'flow_data_id' => $this->flowDataId,
                     'flow_id' => $this->flowId,
                     'organization_id' => $this->organizationId,
@@ -103,5 +105,14 @@ class ProcessDelayedFlowJob implements ShouldQueue, ShouldBeUniqueUntilProcessin
                 'trace' => $e->getTraceAsString(),
             ]);
         }
+    }
+
+    /** قناة العميل مفتوحة في باقة المنشأة؟ جهة محذوفة تُترك لـ continueDelayedFlow. */
+    private function channelInPlan(): bool
+    {
+        $contact = \App\Models\Contact::whereKey($this->contactId)->first(['id', 'channel']);
+
+        return $contact === null
+            || \App\Services\Subscription\PlanChannels::allows((int) $this->organizationId, $contact->channel);
     }
 }

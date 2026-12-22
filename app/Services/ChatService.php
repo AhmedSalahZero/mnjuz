@@ -36,6 +36,7 @@ use App\Services\Messaging\Channel;
 use App\Services\Messaging\ChannelManager;
 use App\Services\Messaging\OutboundMedia;
 use App\Services\Messaging\OutboundMessageRecorder;
+use App\Services\Subscription\PlanChannels;
 use App\Services\SubscriptionService;
 use App\Services\TemplateHeaderMedia;
 use App\Services\WhatsappService;
@@ -150,6 +151,10 @@ class ChatService
      */
     private function sendOnChannel(object $request, Contact $contact)
     {
+        if (!PlanChannels::allowsContact($contact)) {
+            return PlanChannels::refusal($contact->channel);
+        }
+
         BroadcastProvider::apply();
 
         $channel = $contact->channel;
@@ -293,6 +298,12 @@ class ChatService
     public function sendStoredFileOnChannel(Contact $contact, string $absolutePath, string $fileName, string $type, ?string $caption, array $options)
     {
         $this->assertConversationAccess($contact);
+
+        // رفعٌ طويل اكتمل بعد أن أُقفلت القناة.
+        if (!PlanChannels::allowsContact($contact)) {
+            return PlanChannels::refusal($contact->channel);
+        }
+
         BroadcastProvider::apply();
 
         // الحارسان نفساهما في sendOnChannel: بلا حساب كان sendMediaOnChannel
@@ -788,6 +799,7 @@ class ChatService
 					'user' => auth()->user()->only(['id', 'first_name', 'last_name']),
 					'timezone' => fn () => DateTimeHelper::getCurrentTimeZone($this->organizationId),
                     'isChatLimitReached' => fn () => SubscriptionService::isSubscriptionFeatureLimitReached($this->organizationId, 'message_limit'),
+                    'closedChannels' => fn () => PlanChannels::closedFor((int) $this->organizationId),
                     'contactCategoriesEnabled' => fn () => SubscriptionService::isSubscriptionFeatureEnabled((string) $this->organizationId, 'contact_categories_enabled'),
                     'hasMoreContacts' => $hasMoreContacts,
                     'nextContactsPage' => $nextContactsPage,
@@ -830,6 +842,7 @@ class ChatService
 				'user' => auth()->user()->only(['id', 'first_name', 'last_name']),
 				'timezone' => fn () => DateTimeHelper::getCurrentTimeZone($this->organizationId),
                 'isChatLimitReached' => fn () => SubscriptionService::isSubscriptionFeatureLimitReached($this->organizationId, 'message_limit'),
+                'closedChannels' => fn () => PlanChannels::closedFor((int) $this->organizationId),
                 // لإرجاع عرض القائمة عند الطلب الجزئي (مثلاً الرجوع من محادثة) دون إعادة تحميل rows
                 'contact' => null,
                 'chatThread' => [],
@@ -1094,6 +1107,10 @@ class ChatService
     /** إرسال موقع على قناة غير واتساب — تيليجرام وحدها تدعمه اليوم. */
     private function sendLocationOnChannel(Contact $contact, array $location, $userId)
     {
+        if (!PlanChannels::allowsContact($contact)) {
+            return PlanChannels::refusal($contact->channel);
+        }
+
         BroadcastProvider::apply();
 
         $account = $this->channels()->accountForContact($contact);

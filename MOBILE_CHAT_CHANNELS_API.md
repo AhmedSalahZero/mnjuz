@@ -708,3 +708,7 @@ contact_uuid=01d49d88-…   upload_id=up-7f3a   index=0   total=2   chunk=@part0
 | `429` | طلبات كثيرة (الربط والبريد) — حاول بعد قليل |
 
 التفاصيل والخلفية في [MOBILE_CHANNELS_IMPLEMENTATION.md](MOBILE_CHANNELS_IMPLEMENTATION.md).
+
+## Channel not in the plan (new, 22 December 2026)
+
+`403` with `"code": "channel_not_in_plan"` means the plan of the organization does not include this channel. Show `message` as it arrives and do not retry. See "Channels in the plan" in [MOBILE_CHANNELS_DATA.md](MOBILE_CHANNELS_DATA.md).

@@ -50,6 +50,16 @@ class WebChatSettingsController extends Controller
         return back()->with('status', ['type' => 'success', 'message' => __('Settings updated successfully')]);
     }
 
+    /** إيقاف النافذة على الموقع. يعمل والقناة خارج الباقة: هو «إلغاء الربط» لها. */
+    public function stop()
+    {
+        $stopped = $this->widgets->stop($this->webChatManagerOrganizationId());
+
+        return back()->with('status', $stopped
+            ? ['type' => 'success', 'message' => __('The chat window was turned off on your website.')]
+            : ['type' => 'error', 'message' => __('You have no chat window to turn off.')]);
+    }
+
     /** شعار الـ widget: صورة صغيرة تُخزَّن عندنا ويُحسب رابطها عند العرض. */
     public function uploadLogo(Request $request)
     {

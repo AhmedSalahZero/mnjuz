@@ -130,7 +130,7 @@
                             </span>
                         </div>
                     </div>
-                    <div v-if="isOrgPrivileged && props.setupWhatsapp === true" class="flex justify-between bg-slate-100 md:bg-white rounded-lg py-4 px-4">
+                    <div v-if="isOrgPrivileged && props.setupWhatsapp === true && props.whatsappAvailable" class="flex justify-between bg-slate-100 md:bg-white rounded-lg py-4 px-4">
                         <div>
                             <h2>{{ $t('Setup whatsapp') }}</h2>
                             <p class="text-sm text-slate-600">{{ $t('Setup your whatsapp API to start using your instance') }}</p>
@@ -222,6 +222,8 @@ const trans = useTrans();
         campaignCount: Number, 
         templateCount: Number, 
         setupWhatsapp: Boolean, 
+        // false: واتساب خارج الباقة، فلا ندعو لربطه من هنا.
+        whatsappAvailable: { type: Boolean, default: true },
         organization: Object, 
         campaigns: Object, 
         period: Object, 
