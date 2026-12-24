@@ -79,6 +79,10 @@ class ActivityLogger
     public const LUMORA_BOOKING_CANCELLED = 'lumora_booking_cancelled';
     public const LUMORA_CLIENT_CREATED = 'lumora_client_created';
 
+    // سلة
+    public const SALLA_CONNECTED = 'salla_connected';
+    public const SALLA_DISCONNECTED = 'salla_disconnected';
+
     /** أيام الاحتفاظ قبل الحذف — تُعرض للمستخدم في الصفحة. */
     public const RETENTION_DAYS = 7;
 
@@ -155,6 +159,9 @@ class ActivityLogger
             self::LUMORA_BOOKING_CANCELLED => 'ألغى حجزاً للعميل «%s» في لامورا',
             self::LUMORA_CLIENT_CREATED => 'أضاف «%s» إلى عملاء لامورا',
 
+            self::SALLA_CONNECTED => 'ربط متجر سلة',
+            self::SALLA_DISCONNECTED => 'فصل متجر سلة',
+
             self::SETTINGS_UPDATED => 'عدّل إعدادات النشاط التجاري',
             self::CONTACT_GROUP_CREATED => 'أنشأ مجموعة «%s»',
             self::CONTACT_GROUP_UPDATED => 'عدّل مجموعة «%s»',
@@ -185,7 +192,7 @@ class ActivityLogger
             'campaigns' => [self::CAMPAIGN_CREATED, self::CAMPAIGN_DELETED, self::TEMPLATE_CREATED, self::TEMPLATE_DELETED],
             'settings' => [self::SETTINGS_UPDATED, self::CONTACT_GROUP_CREATED, self::CONTACT_GROUP_UPDATED, self::CONTACT_GROUP_DELETED,
                 self::AUTO_REPLY_UPDATED, self::SHORTCUT_CREATED, self::SHORTCUT_DELETED,
-                self::LUMORA_CONNECTED, self::LUMORA_DISCONNECTED],
+                self::LUMORA_CONNECTED, self::LUMORA_DISCONNECTED, self::SALLA_CONNECTED, self::SALLA_DISCONNECTED],
             'ratings' => [self::RATING_RECEIVED, self::RATING_DELETED],
         ];
     }

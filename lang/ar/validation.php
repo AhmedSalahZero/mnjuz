@@ -436,6 +436,7 @@ return [
         'buttons' => 'الأزرار',
         'buttons.*' => 'مسار الزر',
         'delay_minutes' => 'التأخير',
+        'notify_phone' => 'رقم الجوال',
         'branch_ids' => 'الفروع',
         'branch_ids.*' => 'الفرع',
         // جمهور لامورا في الحملات

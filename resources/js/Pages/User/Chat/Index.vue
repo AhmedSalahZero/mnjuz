@@ -32,7 +32,7 @@
 				:class="contact ? 'h-screen md:w-[70%]' : 'md:h-screen md:w-[70%]'">
 				<ChatHeader v-if="contact" :ticketingIsEnabled="ticketingIsEnabled" :contact="contact"
 					:displayContactInfo="displayContactInfo" :ticket="currentTicket" :addon="addon"
-					:teamMembers="teamMembers" :canAssign="canAssignConversations" :lumora="props.lumora"
+					:teamMembers="teamMembers" :canAssign="canAssignConversations" :lumora="props.lumora" :salla="props.salla"
 					@toggleView="toggleContactView" @deleteThread="deleteThread" @closeThread="closeThread" />
 				<div v-if="contact && !displayTemplate" class="flex-1 overflow-y-auto" ref="scrollContainer2">
 					<ChatThread v-if="!displayContactInfo && !loadingThread" :contactId="contact.id"
@@ -126,6 +126,7 @@ const props = defineProps({
 	// حقول جهة الاتصال المخصّصة لقائمة «ديناميكي» في إرسال القالب.
 	contactFieldOptions: { type: Array, default: () => [] },
 	lumora: { type: Object, default: null },
+	salla: { type: Object, default: null },
 	locationSettings: Object,
 	simpleForm: Boolean,
 	// صندوق الكتابة الكبير دائماً (إعدادات التذاكر)؛ الافتراضي false = كما كان.

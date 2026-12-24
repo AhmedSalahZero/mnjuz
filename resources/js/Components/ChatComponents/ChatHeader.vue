@@ -10,6 +10,8 @@ import Modal from '@/Components/Modal.vue'
 import ChannelIcon from '@/Components/ChannelIcon.vue'
 import LumoraModal from '@/Components/Lumora/LumoraModal.vue'
 import { showsLumora } from '@/Composables/lumora'
+import SallaOrders from '@/Components/Salla/SallaOrders.vue'
+import { showsSalla } from '@/Composables/salla'
 import { Link, router, useForm, usePage } from '@inertiajs/vue3'
 import { useTrans } from '@/Composables/useTrans'
 
@@ -32,6 +34,8 @@ const props = defineProps({
 	canAssign: { type: Boolean, default: false },
 	// لامورا مربوطة بالمنشأة؟ (LumoraContactGate::chatProp)
 	lumora: { type: Object, default: null },
+	// متجر سلة مربوط بالمنشأة؟ (SallaContactGate::chatProp)
+	salla: { type: Object, default: null },
 })
 /**
  * ما يظهر تحت الاسم: الرقم على واتساب، واسم المستخدم على غيرها.
@@ -105,6 +109,10 @@ const ticketState = ref(null)
 const isOpenModal = ref(false)
 const isLumoraOpen = ref(false)
 const lumoraVisible = computed(() => showsLumora(props.lumora, props.contact))
+const isSallaOpen = ref(false)
+const sallaVisible = computed(() => showsSalla(props.salla, props.contact))
+// زر سلة أيقونة بلا نص حتى تتسع الشاشة، وإلا أخفى اسم الموظف. وزر لامورا كذلك إن ظهرا معاً.
+const lumoraLabel = computed(() => (sallaVisible.value ? '2xl:inline' : 'md:inline'))
 const user = ref({ label: trans('Unassigned'), value: 0 })
 
 // المكوّن يبقى حيّاً بين المحادثات، فكان المسؤول يُحسب مرّة عند التحميل ويبقى
@@ -248,10 +256,11 @@ const submitForm3 = () => {
 				<ChannelIcon v-if="contact.avatar" :channel="contact.channel || 'whatsapp'" :size="18" filled
 					class="absolute -bottom-0.5 -right-0.5 ring-2 ring-white" />
 			</div>
-			<div class="flex items-center w-full gap-x-4 xl:gap-x-8">
-				<div>
+			<!-- القص للموبايل فقط: على الشاشة الأوسع تتقلص خانة الموظف لا اسم العميل. -->
+			<div class="flex items-center w-full min-w-0 md:min-w-[auto] gap-x-4 xl:gap-x-8">
+				<div class="min-w-0 md:min-w-[auto]">
 					<div class="flex items-center" @click="toggleView">
-						<span>{{ contact.full_name }}</span>
+						<span class="truncate md:overflow-visible md:whitespace-normal">{{ contact.full_name }}</span>
 					</div>
 					<!--
 						السطر الثاني: الرقم لواتساب، واسم المستخدم لغيرها.
@@ -259,7 +268,7 @@ const submitForm3 = () => {
 						يظهر فارغاً تحت الاسم بلا معنى.
 					-->
 					<div class="w-full flex items-center text-xs">
-						<span @click="toggleView" class="whitespace-nowrap" dir="ltr">{{ contactSubtitle }}</span>
+						<span @click="toggleView" class="truncate md:overflow-visible" dir="ltr">{{ contactSubtitle }}</span>
 					</div>
 				</div>
 				<FormSelectCombo v-if="ticketingIsEnabled" v-model="user"
@@ -268,14 +277,19 @@ const submitForm3 = () => {
 			</div>
 		</div>
 		<!-- shrink-0: الجزء الأيسر هو اللي يتقلّص، مش الأزرار، فما يتكسّرش نص "وضع علامة مغلقة" -->
-		<div class="shrink-0 ms-4">
+		<div class="shrink-0 ms-2 md:ms-4">
 			<!-- gap لا space-x: الأخير هامش فيزيائي على اليسار فلا فراغ بين العناصر في صفحة RTL -->
-			<div class="flex items-center gap-x-4">
+			<div class="flex items-center gap-x-2 md:gap-x-4">
 				<MessagingWindowCountdown :contact="contact" />
 				<button v-if="lumoraVisible" type="button" :title="$t('Lumora customer')" :aria-label="$t('Lumora customer')" @click="isLumoraOpen = true"
 					class="text-sm whitespace-nowrap inline-flex items-center justify-center gap-x-2 rounded-md bg-[#4c12a1] px-2 md:px-4 py-1 text-white">
 					<img :src="'/images/lumora.png'" alt="" class="w-5 h-5" />
-					<span class="hidden md:inline">{{ $t('Lumora customer') }}</span>
+					<span class="hidden" :class="lumoraLabel">{{ $t('Lumora customer') }}</span>
+				</button>
+				<button v-if="sallaVisible" type="button" :title="$t('Salla orders')" :aria-label="$t('Salla orders')" @click="isSallaOpen = true"
+					class="text-sm whitespace-nowrap inline-flex items-center justify-center gap-x-2 rounded-md bg-[#004d5a] px-2 md:px-4 py-1 text-white">
+					<img :src="'/images/salla.png'" alt="" class="w-5 h-5" />
+					<span class="hidden 2xl:inline">{{ $t('Salla orders') }}</span>
 				</button>
 				<button v-if="ticketState === 'open' && ticketingIsEnabled" @click="changeTicketStatus('closed')"
 					class="text-sm whitespace-nowrap md:inline-flex hidden justify-center rounded-md border border-transparent bg-red-800 px-4 py-1 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
@@ -349,6 +363,7 @@ const submitForm3 = () => {
 		</div>
 	</div>
 	<LumoraModal v-if="lumoraVisible" :isOpen="isLumoraOpen" :contact="contact" @close="isLumoraOpen = false" />
+	<SallaOrders v-if="sallaVisible" :isOpen="isSallaOpen" :contact="contact" @close="isSallaOpen = false" />
 	<Modal :label="'Add Note'" :isOpen="isOpenModal" @close="isOpenModal = false">
 		<div class="mt-5 grid grid-cols-1 gap-x-6 gap-y-4">
 			<form @submit.prevent="submitForm()" class="">

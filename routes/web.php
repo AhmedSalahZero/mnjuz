@@ -98,6 +98,9 @@ Route::match(['get', 'post'], '/webhook/waba', [App\Http\Controllers\WebhookCont
 // التصادم أصلاً، لكن الترتيب يبقى الأوضح لمن يقرأ.
 Route::post('/webhook/lumora/{uuid}', [App\Http\Controllers\LumoraWebhookController::class, 'receive'])
     ->middleware('throttle:lumora-webhook');
+// أحداث كل متاجر سلة على عنوان واحد (المتجر في merchant).
+Route::post('/webhook/salla', [App\Http\Controllers\SallaWebhookController::class, 'receive'])
+    ->middleware('throttle:salla-webhook');
 Route::match(['get', 'post'], '/webhook/channel/{channel}/{account?}', [App\Http\Controllers\ChannelWebhookController::class, 'handle'])
     ->name('channels.webhook');
 Route::match(['get', 'post'], '/webhook/{processor}', [App\Http\Controllers\WebhookController::class, 'processWebhook']);
@@ -210,6 +213,10 @@ Route::middleware(['auth:user'])->group(function () {
                 Route::post('/chats/{uuid}/read', [App\Http\Controllers\User\ChatController::class, 'markAsRead']);
                 // «منع ردّين في الوقت نفسه»: الصفحة تحجز المحادثة ما دام الموظف يكتب.
                 // ملف العميل من لامورا والحجز له.
+                Route::middleware('throttle:40,1,salla-orders')->group(function () {
+                    Route::get('/chats/{uuid}/salla/orders', [App\Http\Controllers\User\SallaOrderController::class, 'index']);
+                    Route::get('/chats/{uuid}/salla/orders/{order}', [App\Http\Controllers\User\SallaOrderController::class, 'show'])->whereNumber('order');
+                });
                 Route::middleware('throttle:40,1,lumora-file')->group(function () {
                     Route::get('/chats/{uuid}/lumora', [App\Http\Controllers\User\LumoraFileController::class, 'show']);
                     Route::get('/chats/{uuid}/lumora/bookings', [App\Http\Controllers\User\LumoraFileController::class, 'bookings']);
@@ -367,6 +374,16 @@ Route::middleware(['auth:user'])->group(function () {
                     });
                     Route::put('/settings/plugins/lumora/webhook', [App\Http\Controllers\User\LumoraSettingsController::class, 'webhook'])->middleware('throttle:10,1,lumora-connect');
                     Route::delete('/settings/plugins/lumora', [App\Http\Controllers\User\LumoraSettingsController::class, 'destroy']);
+                    // سلة: ربط المتجر وقواعد الرسائل.
+                    Route::get('/settings/plugins/salla', [App\Http\Controllers\User\SallaSettingsController::class, 'show']);
+                    Route::post('/settings/plugins/salla/code', [App\Http\Controllers\User\SallaSettingsController::class, 'code'])->middleware('throttle:10,1,salla-connect');
+                    Route::delete('/settings/plugins/salla', [App\Http\Controllers\User\SallaSettingsController::class, 'destroy']);
+                    Route::get('/settings/plugins/salla/automations', [App\Http\Controllers\User\SallaAutomationController::class, 'index']);
+                    Route::middleware('throttle:30,1,salla-rules')->group(function () {
+                        Route::post('/settings/plugins/salla/automations', [App\Http\Controllers\User\SallaAutomationController::class, 'store']);
+                        Route::put('/settings/plugins/salla/automations/{uuid}', [App\Http\Controllers\User\SallaAutomationController::class, 'update']);
+                        Route::delete('/settings/plugins/salla/automations/{uuid}', [App\Http\Controllers\User\SallaAutomationController::class, 'destroy']);
+                    });
                     // قنوات التواصل الأخرى. صفحة مستقلّة عن /settings/whatsapp
                     // عمداً: تلك لها EmbeddedSignup ومسارات Meta الخاصّة بها،
                     // ودمجهما يخلط مسارين مختلفين تماماً في متحكّم واحد.
@@ -508,6 +525,7 @@ Route::prefix('admin')->middleware(['web', 'auth:admin', 'admin.developer'])->gr
     Route::post('/addons/setup/google-maps', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::post('/addons/setup/google-authenticator', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::post('/addons/setup/lumora', [App\Http\Controllers\Admin\AddonController::class, 'store']);
+    Route::post('/addons/setup/salla', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::post('/addons/setup/mobile-app', [App\Http\Controllers\Admin\AddonController::class, 'store']);
     Route::resource('payment-gateways', App\Http\Controllers\Admin\PaymentGatewayController::class)->only(['index', 'show', 'update']);
     Route::get('/languages/{language}/export', [App\Http\Controllers\Admin\LanguageController::class, 'export']);

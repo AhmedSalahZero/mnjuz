@@ -104,7 +104,9 @@ class ProcessIncomingMessageJob implements ShouldQueue
                 // على رسالة التاجر، فلا «نحن خارج ساعات العمل» والمسار يكمل.
                 $lumoraTap = $this->lumoraButtonTap();
                 $lumoraFlowGoesOn = $lumoraTap === null && \App\Services\Lumora\LumoraTemplateButton::continuesAfterHours((int) $contact->id);
-                if (!$repliesStopped && $lumoraTap === null && !$lumoraFlowGoesOn) {
+                // زر «تأكيد» أو «إلغاء» في رسالة طلب من سلة.
+                $sallaTap = $this->sallaButtonTap();
+                if (!$repliesStopped && $lumoraTap === null && !$lumoraFlowGoesOn && $sallaTap === null) {
                     $this->maybeSendWorkingHoursAwayNotice($chat, $contact);
                 }
 
@@ -125,6 +127,9 @@ class ProcessIncomingMessageJob implements ShouldQueue
                             ]);
                         }
                     }
+                } elseif ($sallaTap !== null) {
+                    // الطلب يتغير ولو وقفت الردود الآلية: المهمة توقف الرد وحده.
+                    \App\Jobs\HandleSallaButtonTap::dispatch((int) $chat->id, $sallaTap[0], $sallaTap[1])->onQueue('autoreplies');
                 } elseif ($lumoraTap !== null) {
                     // زر قالب من قاعدة لامورا: يبدأ مسار الزر، ولا تصل الضغطة
                     // إلى الردود الآلية. خارج ساعات العمل أيضاً، كزر الموقع.
@@ -373,6 +378,16 @@ class ProcessIncomingMessageJob implements ShouldQueue
         }
 
         return \App\Services\Lumora\LumoraTemplateButton::parse($this->message['button']['payload'] ?? null);
+    }
+
+    /** @return array{0: string, 1: int}|null رسالة قاعدة سلة ورقم الزر. */
+    private function sallaButtonTap(): ?array
+    {
+        if (($this->message['type'] ?? null) !== 'button') {
+            return null;
+        }
+
+        return \App\Services\Salla\SallaTemplateButton::parse($this->message['button']['payload'] ?? null);
     }
 
     /**

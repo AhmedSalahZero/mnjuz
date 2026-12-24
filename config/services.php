@@ -100,6 +100,17 @@ return [
         'base_url' => env('LUMORA_BASE_URL', 'https://api.mylumora.net/api/v1'),
     ],
 
+    'salla' => [
+        'app_id' => env('SALLA_APP_ID'),
+        'app_secret' => env('SALLA_APP_SECRET'),
+        // يصل كما هو في هيدر Authorization مع كل حدث.
+        'webhook_secret' => env('SALLA_WEBHOOK_SECRET'),
+        // صفحة تثبيت التطبيق في سلة، زر في صفحة الربط. فارغ = بلا زر.
+        'install_url' => env('SALLA_INSTALL_URL'),
+        // السلة المتروكة ورابط التتبع (SallaAutomation::UNPROVEN). false يقفلهما لكل التجار.
+        'unproven_rules' => (bool) env('SALLA_UNPROVEN_RULES', true),
+    ],
+
     'tiktok' => [
         'app_id' => env('TIKTOK_APP_ID'),
         'app_secret' => env('TIKTOK_APP_SECRET'),
