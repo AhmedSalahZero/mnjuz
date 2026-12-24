@@ -116,7 +116,7 @@ class MessagingWindowCountdownTest extends TestCase
         $header = $this->source(self::HEADER);
 
         $this->assertMatchesRegularExpression(
-            '/<div class="flex items-center gap-x-4">\s*<MessagingWindowCountdown/',
+            '/<div class="flex items-center gap-x-2 md:gap-x-4">\s*<MessagingWindowCountdown/',
             $header
         );
         $this->assertDoesNotMatchRegularExpression(
@@ -136,7 +136,7 @@ class MessagingWindowCountdownTest extends TestCase
         $header = $this->source(self::HEADER);
 
         $this->assertStringContainsString(
-            '<span @click="toggleView" class="whitespace-nowrap" dir="ltr">{{ contactSubtitle }}</span>',
+            '<span @click="toggleView" class="truncate md:overflow-visible" dir="ltr">{{ contactSubtitle }}</span>',
             $header
         );
         $this->assertMatchesRegularExpression(

@@ -80,6 +80,19 @@ class Kernel extends ConsoleKernel
             ->everyMinute()
             ->withoutOverlapping(5);
 
+        // قواعد سلة: رسائل حان موعدها، والأحداث المعلقة، ورموز تقترب من نهايتها.
+        $schedule->command('salla:automations')
+            ->everyMinute()
+            ->withoutOverlapping(5);
+        $schedule->command('salla:events')
+            ->everyTenMinutes()
+            ->withoutOverlapping(30)
+            ->runInBackground();
+        $schedule->command('salla:refresh-tokens')
+            ->dailyAt('05:10')
+            ->withoutOverlapping()
+            ->runInBackground();
+
         // الصورة عند Meta لا تنتهي — الذي ينتهي هو **الرابط الموقَّع** الذي
         // نخزّنه (`oe=` بعد نحو ثلاثين يوماً)، فيردّ CDN واتساب 403 والصورة
         // سليمة في مكانها. والمزامنة تُجدّد الإذن لا الصورة.

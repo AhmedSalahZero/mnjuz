@@ -210,6 +210,15 @@ class AgentPerformanceService
         return is_array($metadata['tickets']['busy_notice'] ?? null);
     }
 
+    /** @return list<string> علامات الرسائل الآلية التي قد تكون في محادثات المنشأة. */
+    private function automaticMarkers(): array
+    {
+        return array_keys(array_filter([
+            AgentsBusyNotice::METADATA_MARKER => $this->organizationEverUsedBusyNotice(),
+            \App\Services\Salla\SallaMessage::METADATA_MARKER => \App\Models\SallaAutomationRun::where('organization_id', $this->organizationId)->whereNotNull('chat_id')->exists(),
+        ]));
+    }
+
     /**
      * متوسط أول زمن استجابة لكل موظف: نزاوج كل رسالة واردة مع أول رد صادر من
      * موظف بعدها لنفس جهة الاتصال ضمن النطاق.
@@ -229,20 +238,27 @@ class AgentPerformanceService
             ->whereBetween('created_at', [$from, $to])
             ->orderBy('contact_id')
             ->orderBy('created_at')
+            // الرد الآلي قد يُحفظ في ثانية ضغطة الزر نفسها.
+            ->orderBy('id')
             ->select(['contact_id', 'type', 'user_id', 'created_at'])
             // رسالة «كل الموظفين مشغولون» ليست رداً: تُحسب في SQL فلا تُنقل
             // metadata كل الرسائل. JsonText يكتبها "busy_notice":true بلا مسافة.
             // قراءتها تقرأ metadata الرسائل الآلية (أكبر منشأة لشهر: 9 ← 13 ث)،
             // فلا يدفعها إلا من فعّل الخاصية يوماً.
-            ->when($this->organizationEverUsedBusyNotice(), fn ($query) => $query->selectRaw(
-                "(type = 'outbound' AND user_id IS NULL AND metadata LIKE ?) AS is_busy_notice",
-                ['%"' . AgentsBusyNotice::METADATA_MARKER . '":true%']
+            // ومثلها رسائل قواعد سلة وردودها على أزرار الطلب.
+            ->when($this->automaticMarkers(), fn ($query, $markers) => $query->selectRaw(
+                "(type = 'outbound' AND user_id IS NULL AND (" . implode(' OR ', array_fill(0, count($markers), 'metadata LIKE ?')) . ')) AS is_busy_notice',
+                array_map(fn ($marker) => '%"' . $marker . '":true%', $markers)
+            )->selectRaw(
+                "(type = 'outbound' AND user_id IS NULL AND metadata LIKE ?) AS is_answer",
+                ['%"' . \App\Services\Salla\SallaMessage::ANSWERED_MARKER . '":true%']
             ))
             ->cursor();
 
         $sums = [];
         $counts = [];
         $pendingInboundAt = [];
+        $waiting = [];
 
         foreach ($chats as $chat) {
             $contactId = $chat->contact_id;
@@ -251,11 +267,16 @@ class AgentPerformanceService
                 if (!isset($pendingInboundAt[$contactId])) {
                     $pendingInboundAt[$contactId] = $chat->created_at;
                 }
+                $waiting[$contactId] = ($waiting[$contactId] ?? 0) + 1;
                 continue;
             }
 
-            // «كل الموظفين مشغولون» لا تُنهي الانتظار: ردّ الموظف بعدها هو الأول.
+            // الرسالة الآلية لا تُنهي الانتظار: ردّ الموظف بعدها هو الأول.
+            // و«تم تأكيد طلبك» أجاب ضغطة الزر وحدها: سؤال قبلها ما زال ينتظر.
             if ((int) ($chat->is_busy_notice ?? 0) === 1) {
+                if ((int) $chat->is_answer === 1 && ($waiting[$contactId] ?? 0) === 1) {
+                    unset($pendingInboundAt[$contactId], $waiting[$contactId]);
+                }
                 continue;
             }
 
@@ -267,7 +288,7 @@ class AgentPerformanceService
                 $counts[$uid] = ($counts[$uid] ?? 0) + 1;
             }
             // أي رد صادر يُنهي انتظار الرسالة الواردة الحالية
-            unset($pendingInboundAt[$contactId]);
+            unset($pendingInboundAt[$contactId], $waiting[$contactId]);
         }
 
         $averages = [];

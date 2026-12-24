@@ -62,6 +62,8 @@ class RouteServiceProvider extends ServiceProvider
 
         // أحداث لامورا لربط واحد: لامورا تعيد ما يُرد بـ 429.
         RateLimiter::for('lumora-webhook', fn (Request $request) => Limit::perMinute(600)->by('lumora-webhook:' . $request->route('uuid')));
+        // أحداث كل متاجر سلة تأتي من عناوين سلة نفسها.
+        RateLimiter::for('salla-webhook', fn (Request $request) => Limit::perMinute(3000)->by('salla-webhook:' . $request->ip()));
         RateLimiter::for('webchat-config', fn (Request $request) => Limit::perMinute(60)->by('wcc:' . $request->ip()));
 
         RateLimiter::for('webchat-session', fn (Request $request) => [

@@ -140,7 +140,10 @@ class AIResponseService
             // «كل الموظفين مشغولون» ليست رداً: تُرسل على طابور high قبل الردّ
             // الآلي، فكانت تُبقي المساعد مطفأً لمن يحتاجه أكثر.
             ->where(fn ($query) => $query->whereNull('metadata')
-                ->orWhere('metadata', 'not like', '%"' . \App\Services\Chat\AgentsBusyNotice::METADATA_MARKER . '":true%'))
+                ->orWhere(fn ($query) => $query
+                    ->where('metadata', 'not like', '%"' . \App\Services\Chat\AgentsBusyNotice::METADATA_MARKER . '":true%')
+                    // ورسالة قاعدة سلة («طلبك في الطريق») ليست رد موظف.
+                    ->where('metadata', 'not like', '%"' . \App\Services\Salla\SallaMessage::METADATA_MARKER . '":true%')))
             ->count() === 0;
     }
 
@@ -758,7 +761,12 @@ EOT;
 
     protected function extractLastMessage(int $organizationId, int $contactId): array
     {
-        $chat = $this->exceptBusyNotices(Chat::where('contact_id', $contactId))->latest()->first();
+        // ورسالة قاعدة سلة قد تُحفظ بين رسالة العميل والمساعد: تبقى في السياق،
+        // وليست السؤال الذي يجيب عنه.
+        $chat = $this->exceptBusyNotices(Chat::where('contact_id', $contactId))
+            ->where(fn ($query) => $query->where('type', 'inbound')
+                ->orWhere('metadata', 'not like', '%"' . \App\Services\Salla\SallaMessage::METADATA_MARKER . '":true%'))
+            ->latest()->first();
 
         if (!$chat) {
             return ['type' => 'text', 'message' => null];
@@ -782,6 +790,7 @@ EOT;
                     'type' => 'text',
                     'message' => \App\Services\LocationRequest\TemplateLocationButton::isReservedPayload($payload)
                         || \App\Services\Lumora\LumoraTemplateButton::isReservedPayload($payload)
+                        || \App\Services\Salla\SallaTemplateButton::isReservedPayload($payload)
                         ? ($metadata['button']['text'] ?? null)
                         : $payload
                 ];
